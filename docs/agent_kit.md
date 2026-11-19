@@ -1,0 +1,223 @@
+# Design: an analysis kit for any coding agent (branch `agent-kit`)
+
+Status: agreed 2026-11-19 (all recommendations in §10 taken). Being built in stages (§11). This branch starts from `langgraph-prototype` at `40c0418`.
+
+## 1. Situation and goal
+
+- **Goal:** a tool and skill set that analysts use from **Claude Code or GitHub Copilot**. Neither is available
+  yet.
+- **Until then:** the only official way to reach a model is **Cline**. It has no MCP, and every action needs a
+  person's approval: reading a file, writing a file and running a terminal command alike.
+- **The rules stay:**
+  - production is closed (only the packages in `requirements.txt`);
+  - data is read-only;
+  - the model never does arithmetic, and numbers must trace to their source;
+  - the repo holds synthetic data only.
+
+So everything built for Cline must carry over to Claude Code and Copilot with **only a thin adapter changing**.
+The design puts as much as possible into parts that no host can see the difference in: Python code, plain
+Markdown, and the analysis script.
+
+## 2. Layers: what is written once, and what is per host
+
+| Layer | Contents | Depends on the host? | Kept when moving to Claude Code / Copilot |
+|---|---|---|---|
+| **1. Core** (`kit/`) | Script library, runner, broker, evidence check, grading | No: plain Python, tested without a model | All of it |
+| **2. Interface** | `kit` CLI now; the same functions over MCP later | Only in how they are called | The functions; the CLI stays as a fallback |
+| **3. Content** (`content/`) | Skills, dataset notes, working rules, script templates | No: Markdown and Python in a neutral format | All of it |
+| **4. Host adapter** (`hosts/<host>/`) | Generates the host's own files from layer 3; host-specific guards | Yes | Replaced: about one small module per host |
+| **5. Workspace** | The folder the analyst opens: generated host files, `runs/`, `inputs/` | Generated | Regenerated with `kit init --host claude` |
+
+Rules that keep it portable:
+
+1. **The core never knows which host is running.** It takes arguments and returns plain dicts or text. Each
+   CLI verb is a thin wrapper around one function, `kit.api.<verb>(**args) -> dict`, so a later MCP server is
+   just another wrapper over the same functions.
+2. **Content is written once, in the most widely supported format.** Skills follow the **Agent Skills `SKILL.md`
+   layout**: a folder per skill with a `SKILL.md` that has `name` and `description` front matter, plus its
+   resource files. Claude Code reads that layout as it is, and recent Copilot versions do too. For Cline, the
+   adapter generates workflows from the same files.
+3. **Content names no host features.** Skills say "add a cell that…" or "run the script with `kit run`", never
+   "use Cline's Plan mode" or "call the Bash tool".
+4. **Guards live in the core, not in host rules.** A host rule can only ask. The core refuses. Where a host can
+   call our code before a tool runs (Claude Code hooks, for example), the adapter calls the same core check
+   (`kit guard`), so nothing about the guard is rewritten.
+5. **The analysis script is the product.** It is plain Python that every host can edit, every reviewer can
+   read, and anyone can run without an agent.
+
+## 3. The script is the analysis (layer 1 + 3)
+
+Every analysis is **one Python script**, with the same cell layout as today's replay script: `# %%` cells,
+`run_sql(SQL, source)`, and an answer with bound numbers. Here it is written **from the first step**, not
+rebuilt at the end:
+
+- The agent never runs queries or analysis code as loose terminal commands. It edits the script, and the person
+  approves each edit as a diff.
+- One command runs it: `kit run <script>`. That command checks the script, runs it in the sandbox, routes its
+  queries through the guards, and records what each cell produced.
+- The answer is a template whose numbers are **references to script variables**. The model never types a
+  number into it.
+- The finished script runs on its own, outside the agent and with no kit in place, as today's exported replay
+  scripts do. It is the deliverable, the audit trail and the replay all at once.
+
+```python
+"""RWA by division, FY2025Q3 end vs latest.
+Request: /usage_comparison RWA by division, FY2025Q3 end vs latest
+Skill: usage_comparison
+"""
+# %% Setup (written by kit new; do not edit)
+from kit.script import run_sql, read_input, answer   # work standalone too, outside the kit
+
+# %% Step 1: RWA by division on both dates
+both = run_sql("""
+    SELECT as_of_date, division, SUM(rwa) AS rwa
+    FROM usage_limits
+    WHERE as_of_date IN ('2025-09-30', (SELECT MAX(as_of_date) FROM usage_limits))
+    GROUP BY as_of_date, division
+""", source="sample_lake")
+
+# %% Step 2: change by division
+compare = both.pivot(index="division", columns="as_of_date", values="rwa")
+compare.columns = ["q3_end", "latest"]
+compare["change"] = compare["latest"] - compare["q3_end"]
+top = compare.sort_values("change", ascending=False).reset_index().iloc[0]
+
+# %% Answer
+answer("""
+RWA rose most in {top.division}, by {top.change:,.0f}, from {top.q3_end:,.0f} to {top.latest:,.0f}.
+""", tables={"Change by division": compare})
+```
+
+The runner's static check enforces these rules for the script (they are not just written in the host's
+instructions):
+- Imports are limited to `kit.script` and `pysandbox.ALLOWED_MODULES`.
+- No file writes, and no `open`, `os` or network.
+- Data comes in only through `run_sql` and `read_input`.
+- `answer` is called once, at the end. A literal number in its text is flagged unless it appears in the request
+  or in a skill reference.
+
+## 4. The core (`kit/`, layer 1)
+
+| Module | Does | Reuses from `agent/` |
+|---|---|---|
+| `kit/script.py` | `run_sql`, `read_input`, `answer`. Under `kit run` they talk to the runner; standalone they connect directly (the password is asked once and not stored) | replay `_SETUP`, `run_sql`, `fill` |
+| `kit/runner.py` | `run(script)`: static check; SQL pre-check (`check_select`, required filters); isolated `python -I`; query cache; per-cell record; compact report | `pysandbox`, `datalake`, `tablecache` |
+| `kit/broker.py` | Started by the person once per session: logins held in memory, read-only connections, the 15-minute query limit | `connectors`, `datalake.Lake`, `credentials` |
+| `kit/evidence.py` | Checks the answer template: lists what each `{…}` bound to; flags untraced literals | number helpers in `checks.py`, `replay.py` |
+| `kit/guard.py` | `guard(command or edit) -> allow / deny + reason`: no `python` on a script outside `kit run`, no reads of `runs/*/results/` or `inputs/` except through the kit, no edits to `kit/` | — |
+| `kit/content.py` | Loads skills, dataset notes and templates from `content/` | `skills.py` (parser extended for the folder layout) |
+| `kit/api.py` | One function per verb: `new`, `run`, `describe`, `grade`, `guard`, `init` | — |
+| `kit/cli.py` | `kit <verb>`: argument parsing over `api`, printing plain text | — |
+
+Each run's record sits next to its script:
+- `runs/<run>/analysis.py`;
+- `history/NNN.py`, one snapshot per version that ran;
+- `record.json`, holding each cell's code hash, result fingerprint, preview and notes, plus the answer's bindings;
+- `results/<cell>.csv`.
+
+`kit grade <run> <golden>` scores a finished run against `tests/golden/`. It works the same whichever host
+produced the run, so eval results can be compared across Cline, Claude Code and Copilot.
+
+## 5. Content (`content/`, layer 3)
+
+```
+content/
+  rules/                 working rules, one topic per file (neutral wording)
+    01-role.md             what the agent is for; synthetic data only in this repo
+    02-script.md           one script per analysis, one cell per step, run with kit run
+    03-evidence.md         no arithmetic in replies; numbers only as {references} in answer()
+    04-feedback.md         a rejection with a reason: make that change in that cell and resend
+  skills/
+    usage_comparison/
+      SKILL.md             name, description (+ our fields: datasets, source); Steps, Checks, Output
+      template.py          the cells kit new writes, one per step
+      reference.md         optional: definitions the steps rely on
+  datasets/                one note per dataset (columns, required filters, meanings)
+```
+
+Moving today's skills over: the front matter and the `## Steps / ## Checks / ## Output` sections stay. The
+steps are reworded from tool calls ("one sql_query … save_as …") to cells ("a cell with one `run_sql` …"), and a
+`template.py` is added. Our extra front-matter fields (`datasets`, `source`, `when_to_use`) are allowed in
+`SKILL.md`; hosts ignore fields they don't know. `when_to_use` is folded into `description`, since that is the
+field hosts use to pick a skill.
+
+## 6. Host adapters (layer 4)
+
+`kit init --host <name> <folder>` creates the analyst's workspace from `content/`. It is the only code that
+knows a host's file names.
+
+| | Cline (now) | Claude Code (later) | GitHub Copilot (later) |
+|---|---|---|---|
+| Rules | `.clinerules/*.md` | `CLAUDE.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
+| Skills | `.clinerules/workflows/<skill>.md` (generated from `SKILL.md`) | `.claude/skills/<skill>/` (copied as is) | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
+| Hiding data from the agent | `.clineignore` | permission deny rules for `Read(runs/*/results/**)` and similar | content exclusion settings |
+| Fewer approvals | none possible (all manual) | allow rules for `kit run`, `kit describe` | tool approval settings |
+| Guard before an action | rules only, plus your approval | `PreToolUse` hook calling `kit guard` | rules plus approval (hooks where available) |
+| Tools | `kit` CLI in the terminal | `kit` CLI; MCP server over `kit.api` when allowed | the same |
+
+Check the exact file names and settings against each host's own documentation when its adapter is built. They
+change between versions, which is one more reason to keep them confined to this one layer.
+
+**MCP later.** `kit/mcp_server.py` would expose `kit.api` as MCP tools. It must be written with the standard
+library (MCP over stdio is JSON-RPC), unless you approve adding an MCP package to `requirements.txt`. The core
+doesn't change for it.
+
+## 7. Running it (identical in every host)
+
+1. `kit new "<title>" --skill usage_comparison` creates `runs/R1/analysis.py` from the skill's template.
+2. The agent fills in the cells, and you approve the diff.
+3. `kit run runs/R1/analysis.py` checks the script, runs it, records the cells and prints the report: each cell's
+   status and preview, the filled answer and the evidence check.
+4. After an error or your feedback, the agent edits one cell and runs it again. Unchanged queries come from the
+   cache, so the 15-minute queries aren't sent again.
+5. The agent replies with the filled answer from the report.
+
+With Cline, that is about 5 approvals per task. With Claude Code, where `kit run` and `kit describe` can be
+allowed in advance, it drops to the diff approvals alone.
+
+## 8. Where each rule is enforced
+
+| Rule | Enforced by |
+|---|---|
+| Lake read-only, `check_select`, required filters | Runner (before the run) and broker (every query): core |
+| SQL needs approval | The diff approval shows the SQL; the run approval (or allow rule) runs it |
+| Model code only in the sandbox, no writes | `kit run` is the only way to run the script; `kit guard` in hosts with hooks; your approval in Cline |
+| No arithmetic by the model; numbers trace | Answer numbers are references; `kit/evidence.py` flags literals: core |
+| Credentials in memory only; connections only in `connector.py` | Broker: core |
+| Evals | `kit grade`: core, so it works the same in every host |
+
+## 9. What happens to the current framework
+
+- **Moves into the core unchanged:**
+  - `agent/connectors`, `datalake.py`, `pysandbox.py`, `_pyrunner.py`, `tablecache.py`, `credentials.py`,
+    `workbook.py`, `export.py`;
+  - the number helpers in `checks.py` and `replay.py`;
+  - `extensions/connectors`, the mock lake, the golden tasks, synthetic data.
+- **Moves into content, reworded:** `extensions/skills/*.md` and the dataset dictionary.
+- **No longer used once a host is the agent:**
+  - the loop, the graph, prompts, backends, the chat model adapter and the effort policy;
+  - the Streamlit chat.
+
+  They stay untouched on `langgraph-prototype`. A read-only Streamlit **run viewer** (script versions, cell
+  results, answer) could reuse parts of `agent/ui/` later.
+
+## 10. Decisions (agreed 2026-11-19: the recommended option in each)
+
+1. **Canonical skill format.** Agent Skills `SKILL.md` folders (recommended), or keep today's single-file skills
+   and convert them in each adapter.
+2. **Package layout.** A new `kit/` that imports the reused modules from `agent/` for now (recommended: small
+   and reversible), or moving them into `kit/` at once.
+3. **Answer in the script.** Recommended: it is what makes numbers trace, the same way in every host.
+4. **Broker.** Recommended. Without it, the password is asked for on every run.
+5. **MCP later.** Standard-library MCP server, or approve an MCP package when the time comes.
+
+## 11. Build stages (one focused session each)
+
+1. Core: `kit/script.py`, `kit/runner.py`, `kit/api.py`, `kit/cli.py`, with the static check, the record and the
+   report, on the mock lake. Tests only; no host needed.
+2. Core: query cache, broker with logins, `kit/evidence.py`.
+3. Content: convert two skills to `SKILL.md` + `template.py`; write `content/rules/`.
+4. Adapter: `hosts/cline` and `kit init --host cline`; a manual dry run on two golden tasks, counting approvals;
+   `kit grade`.
+5. When available: `hosts/claude_code` (with the `kit guard` hook and allow rules), then `hosts/copilot`. Grade
+   the same golden tasks and compare with Cline.
