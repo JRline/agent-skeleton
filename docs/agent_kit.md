@@ -1,7 +1,7 @@
 # Design: an analysis kit for any coding agent (branch `agent-kit`)
 
 Status: agreed 2026-11-19 (all recommendations in §10 taken). Being built in stages (§11). Usable for trials
-with Cline and Claude Code since 2026-12-03: see `docs/deploy_kit.md`. This branch starts from `langgraph-prototype` at `40c0418`.
+with Cline and Claude Code since 2026-12-03: the setup guide is `docs/deploy_kit.md`. This branch starts from `langgraph-prototype` at `40c0418`.
 
 ## 1. Situation and goal
 
@@ -26,7 +26,7 @@ Markdown, and the analysis script.
 | **1. Core** (`kit/`) | Script library, runner, broker, evidence check, grading | No: plain Python, tested without a model | All of it |
 | **2. Interface** | `kit` CLI now; the same functions over MCP later | Only in how they are called | The functions; the CLI stays as a fallback |
 | **3. Content** (`content/`) | Skills, dataset notes, working rules, script templates | No: Markdown and Python in a neutral format | All of it |
-| **4. Host adapter** (`hosts/<host>/`) | Generates the host's own files from layer 3; host-specific guards | Yes | Replaced: about one small module per host |
+| **4. Host adapter** (`kit/hosts.py` for now) | Generates the host's own files from layer 3; host-specific guards | Yes | Replaced: about one small module per host |
 | **5. Workspace** | The folder the analyst opens: generated host files, `runs/`, `inputs/` | Generated | Regenerated with `kit init --host claude` |
 
 Rules that keep it portable:
@@ -221,7 +221,8 @@ allowed in advance, it drops to the diff approvals alone.
 3. Partly done: `content/rules/`. The skills are still read from `extensions/skills/` and rendered for each host
    (`kit/hosts.py`, with a note mapping the old tool names to cells); converting them to `SKILL.md` +
    `template.py` remains.
-4. Partly done: `kit init --host cline|claude <folder>` (Claude Code moved up from stage 5). Still to do: a manual
+4. Partly done: `kit init --host cline|claude <folder>` (Claude Code moved up from stage 5), with a setup guide
+   (`docs/deploy_kit.md`). A Claude Code dry run on one golden task answered correctly. Still to do: a manual
    dry run in each host on two golden tasks, counting approvals; `kit grade`.
 5. When available: the `kit guard` hook for Claude Code, then `hosts/copilot`. Grade the same golden tasks and
    compare with Cline.

@@ -174,6 +174,19 @@ from the connector's optional `sample.py` (git-ignored `data/`, never inside `sa
   tenacity retries; pydantic-settings reads and checks the environment once (config.Settings). All pinned in
   requirements.txt.
 
+## Status of branch `agent-kit` (2026-12-03)
+- Design: `docs/agent_kit.md` (agreed 2026-11-19). The coding agent (Cline now, Claude Code or Copilot later) is the
+  loop; `kit/` checks and runs one analysis script per analysis (`# %%` cells, `run_sql`, `read_input`, `answer()`).
+- Built: `kit new / run / describe / skills / broker / init`; the login broker (`kit/broker.py`, started by the
+  analyst in their own terminal, credentials in memory only); host adapters for Cline and Claude Code
+  (`kit/hosts.py`, rules in `content/rules/`, skills rendered from `extensions/skills/`). Tests: `tests/test_kit.py`.
+- Setup guide for analysts: `docs/deploy_kit.md`. A Claude Code dry run (Haiku) answered a golden task; Cline has
+  not been tried end to end yet.
+- Kit commands: `python -m kit init --host cline|claude <folder>`; in a workspace, `python kit.py new|run|describe|skills`
+  and (analyst only) `python kit.py broker`.
+- Still to do (`docs/agent_kit.md` §11): query cache, `kit/evidence.py`, skills as `SKILL.md` + `template.py`,
+  `kit grade`, then the `kit guard` hook and Copilot.
+
 ## Next tasks, in order
 1. Pin `requirements.txt` to production's exact Python and package versions (ask the owner). The grid number
    format (`NumberColumn(format="localized")`) and `st.segmented_control` need a recent Streamlit: check them.

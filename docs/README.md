@@ -8,7 +8,7 @@ Every document for this project, by who needs it. Start with the first row that 
 |---|---|
 | [setup.md](setup.md) | Install, the three stages (fake model, local model, production), swapping in a real model API, and every setting |
 | [usage.md](usage.md) | How a session works: tools, skills, the data lake and its sign-in, attachments, approvals, and the evals |
-| [deploy_kit.md](deploy_kit.md) | The analysis kit for Cline or Claude Code: packages, `kit init`, the login broker, how an analysis runs |
+| [deploy_kit.md](deploy_kit.md) | Setting up the analysis kit for Cline (or Claude Code): packages, the lake connector, `kit init`, Cline settings and approvals, the login broker, running an analysis, troubleshooting |
 
 ## For people maintaining it (with the GPT CLI)
 

@@ -13,6 +13,19 @@ OpenAI-compatible API with `LLM_BACKEND=chatgpt`, or any LangChain chat model wi
 | 2 | `ollama` | your Mac | A small local model behaves roughly like a small production-class model: messy JSON, weak plans |
 | 3 | `prod` | closed environment | The real API module |
 
+## Analysis kit for Cline or Claude Code (this branch)
+
+The `agent-kit` branch adds `kit/`: the coding agent (Cline in VS Code, or Claude Code) is the loop, and every
+analysis is one traceable Python script that the kit checks and runs. To try it with Cline after the quick start
+below:
+
+```bash
+python -m kit init --host cline ~/analysis      # then open ~/analysis in VS Code and ask Cline a question
+```
+
+Setup, approvals, sign-in and troubleshooting: [docs/deploy_kit.md](docs/deploy_kit.md). Design:
+[docs/agent_kit.md](docs/agent_kit.md).
+
 ## Quick start
 
 ```bash
@@ -32,7 +45,9 @@ streamlit run app.py                              # http://localhost:8501, fake 
 | Add or update skills, tools, data sources and evals with the GPT CLI | [docs/maintenance.md](docs/maintenance.md) |
 | Write a dataset file | [docs/dataset_entry.md](docs/dataset_entry.md) |
 | Add a connector, dataset, skill, toolkit or planner example | [docs/extensions.md](docs/extensions.md) |
+| Set up the analysis kit for Cline or Claude Code | [docs/deploy_kit.md](docs/deploy_kit.md) |
 | Understand the design in full | [docs/design.md](docs/design.md) |
+| Understand the analysis kit's design | [docs/agent_kit.md](docs/agent_kit.md) |
 | Work on the code as a coding agent | [CLAUDE.md](CLAUDE.md) |
 
 All documentation is listed in [docs/README.md](docs/README.md).
@@ -43,6 +58,8 @@ Details in `docs/design.md` §3. The map:
 
 ```
 app.py, cli.py   entry points: UI and terminal
+kit/             the analysis kit: script runner, login broker, `kit init` host adapters (Cline, Claude Code)
+content/rules/   the kit's working rules, written into each workspace by `kit init`
 agent/           the framework (fixed): the LangGraph agent (graph.py), its step-by-step driver (loop.py),
                  the chat model for a text-only API, tools and sandbox, connectors (agent/connectors/: sqlite,
                  mock, odbc), the read-only SQL guard, sign-in (memory only), prompts, UI helpers (agent/ui/)
