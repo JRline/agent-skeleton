@@ -1,6 +1,7 @@
 # Design: an analysis kit for any coding agent (branch `agent-kit`)
 
-Status: agreed 2026-11-19 (all recommendations in §10 taken). Being built in stages (§11). This branch starts from `langgraph-prototype` at `40c0418`.
+Status: agreed 2026-11-19 (all recommendations in §10 taken). Being built in stages (§11). Usable for trials
+with Cline and Claude Code since 2026-12-03: see `docs/deploy_kit.md`. This branch starts from `langgraph-prototype` at `40c0418`.
 
 ## 1. Situation and goal
 
@@ -57,8 +58,8 @@ rebuilt at the end:
   queries through the guards, and records what each cell produced.
 - The answer is a template whose numbers are **references to script variables**. The model never types a
   number into it.
-- The finished script runs on its own, outside the agent and with no kit in place, as today's exported replay
-  scripts do. It is the deliverable, the audit trail and the replay all at once.
+- The finished script runs on its own, outside any agent host (`python analysis.py`; it needs only the `kit`
+  package, which then queries directly). It is the deliverable, the audit trail and the replay all at once.
 
 ```python
 """RWA by division, FY2025Q3 end vs latest.
@@ -213,11 +214,14 @@ allowed in advance, it drops to the diff approvals alone.
 
 ## 11. Build stages (one focused session each)
 
-1. Core: `kit/script.py`, `kit/runner.py`, `kit/api.py`, `kit/cli.py`, with the static check, the record and the
-   report, on the mock lake. Tests only; no host needed.
-2. Core: query cache, broker with logins, `kit/evidence.py`.
-3. Content: convert two skills to `SKILL.md` + `template.py`; write `content/rules/`.
-4. Adapter: `hosts/cline` and `kit init --host cline`; a manual dry run on two golden tasks, counting approvals;
-   `kit grade`.
-5. When available: `hosts/claude_code` (with the `kit guard` hook and allow rules), then `hosts/copilot`. Grade
-   the same golden tasks and compare with Cline.
+1. Done: core `kit/script.py`, `kit/runner.py`, `kit/api.py`, `kit/cli.py`, with the static check, the record and
+   the report, on the mock lake.
+2. Partly done (2026-12-03): the login broker (`kit/broker.py`, `kit broker`, run by the analyst in their own
+   terminal) and `kit describe` / `kit skills`. Still to do: the query cache and `kit/evidence.py`.
+3. Partly done: `content/rules/`. The skills are still read from `extensions/skills/` and rendered for each host
+   (`kit/hosts.py`, with a note mapping the old tool names to cells); converting them to `SKILL.md` +
+   `template.py` remains.
+4. Partly done: `kit init --host cline|claude <folder>` (Claude Code moved up from stage 5). Still to do: a manual
+   dry run in each host on two golden tasks, counting approvals; `kit grade`.
+5. When available: the `kit guard` hook for Claude Code, then `hosts/copilot`. Grade the same golden tasks and
+   compare with Cline.

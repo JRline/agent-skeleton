@@ -19,3 +19,6 @@ tenacity==9.2.1
 sqlglot==30.25.0
 # Settings from the environment, typed and checked (agent/config.py); brings python-dotenv and typing-inspection.
 pydantic-settings==2.16.2
+# ODBC lake connections (agent/connectors/odbc.py, the kit's broker). Not installed on the Mac: pin to
+# production's version, and install the lake's ODBC driver there too.
+pyodbc>=5.0
