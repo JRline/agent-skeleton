@@ -83,6 +83,7 @@ class ModuleChatModel(ChatModel):
             self.session = Session()
         self.remembers = self.session is not None
         self.last_send: dict | None = None
+        self.last_payload: str | None = None     # the exact text the last call sent (shown in the UI's Verbose mode)
 
     def complete(self, messages, effort="none", stop=None, purpose="executor", conversation=None):
         kwargs = {"effort": effort}
@@ -92,6 +93,7 @@ class ModuleChatModel(ChatModel):
             self.last_send["effort"] = kwargs["effort"]
         else:
             payload = messages if self.pass_messages else render(messages)
+        self.last_payload = payload if isinstance(payload, str) else render(payload)
         call = Retrying(stop=stop_after_attempt(self.retries), wait=wait_exponential(multiplier=1, exp_base=self.backoff),
                         retry=retry_if_not_exception_type(CallCancelled), reraise=True)
         return apply_stop(call(self.module.call, payload, **kwargs), stop)

@@ -4,6 +4,8 @@ import shutil
 import types
 import unittest
 
+import pandas as pd
+
 from agent import config
 from agent.adapter import ModuleChatModel
 from agent.backends.fake import DemoFakeModel, FakeModel
@@ -76,6 +78,17 @@ class HappyPath(LoopCase):
         without = types.SimpleNamespace(call=lambda text, effort: "")
         self.assertEqual(ModuleChatModel(with_name, "ollama").model_id("medium"), "small-medium")
         self.assertEqual(ModuleChatModel(without, "prod").model_id("none"), "prod")
+
+    def test_each_logged_call_keeps_the_exact_text_the_backend_received(self):
+        """Verbose mode shows it: for a module backend, the very string passed to call(text, effort)."""
+        received = []
+        replies = iter([json.dumps({"plan": ["Read the file"]}),
+                        json.dumps({"thought": "t", "final": "Done."}), json.dumps({"ok": True, "issues": []})])
+        module = types.SimpleNamespace(call=lambda text, effort: received.append(text) or next(replies))
+        state = run("goal", ModuleChatModel(module, "prod"))
+        self.assertEqual(state["status"], "finished")
+        prompts = [e["prompt"] for e in read_log(state) if e["kind"] == "model"]
+        self.assertEqual(prompts, [t[:config.LOG_PROMPT_CHARS] for t in received])
 
     def test_prompt_has_rules_tools_protocol_and_the_observation(self):
         m = model([READ, final()])
@@ -382,15 +395,20 @@ class ReviewerSeesCitedOutputs(LoopCase):
         self.assertIn("Markets,66363", prompt)
 
 
-    def test_an_export_is_shown_with_the_answer_even_if_not_listed(self):
+    def test_the_rows_the_user_wants_as_a_file_come_from_one_query_listed_with_the_answer(self):
+        """One query tool: every row is saved, the model sees a preview, and the table it lists is the file."""
         from tests.helpers import STD
         sql = f"SELECT location, amount FROM usage_limits WHERE scenario = 'USED' AND resource = 'RWA' AND {STD}"
-        m = model([tool_call("export_query", sql=sql, name="rwa_rows"),
-                   final("The export is ready [ref: export_query-1].")])
-        state = run("Export the RWA rows", m, approve=lambda e: True)
+        m = model([tool_call("sql_query", sql=sql, save_as="rwa_rows"),
+                   j(thought="t", final="The rows are ready [ref: sql_query-1].", tables=["rwa_rows"])])
+        state = run("Give me the RWA rows as a file", m, approve=lambda e: True, toolkits=["datalake"])
         ev = state["events"][-1]["payload"]
-        self.assertEqual(ev["tables"], [f"outputs/{state['run_id']}/rwa_rows.csv"])   # .csv added to the name
-        self.assertEqual(state["results"][0]["path"], ev["tables"][0])
+        self.assertEqual(ev["tables"], [f"work/{state['run_id']}/rwa_rows.csv"])
+        rows = len(pd.read_csv(config.SANDBOX_DIR / ev["tables"][0]))
+        self.assertGreater(rows, config.QUERY_TEXT_ROWS)                 # every row, beyond the old 5,000 cap
+        seen = [e for e in state["events"] if e["kind"] == "user"][0]["payload"]["obs"]["result"]
+        self.assertIn(f"rows={rows}", seen)
+        self.assertLess(len(seen), 3000)                                  # the model saw a preview only
 
 
 class Finisher(LoopCase):

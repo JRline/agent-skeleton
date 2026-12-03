@@ -180,22 +180,21 @@ class FileOnlyConversation(TempDirs):
         self.assertNotIn("Nothing to replay", text)
 
 
-class ExportReplay(TempDirs):
-    """An export is a replayable step: the script re-runs its SQL and checks the rows against the file."""
-    def test_export_replays_against_a_signed_in_server(self):
+class LargeResultReplay(TempDirs):
+    """A result larger than its stored text (the model saw its first rows) replays against the whole saved table."""
+    def test_a_large_result_replays_against_a_signed_in_server(self):
         sql = f"SELECT location, amount FROM usage_limits WHERE scenario = 'USED' AND resource = 'RWA' AND {STD}"
         m = FakeModel({"planner": [PLAN], "reviewer": [OK], "summariser": ["- s"] * 5,
-                       "executor": [j(thought="t", tool="export_query", input={"sql": sql, "name": "rows.csv"}),
-                                    j(thought="t", final="The export is ready [ref: export_query-1].")]})
-        state = run("Export RWA rows", m, approve=lambda e: True, toolkits=["datalake"])
-        text = replay.build_script(state)
-        self.assertIn("data export from sample_lake to a file for the user (export_query-1)", text)
+                       "executor": [j(thought="t", tool="sql_query", input={"sql": sql, "save_as": "rows"}),
+                                    j(thought="t", final="The rows are ready [ref: sql_query-1].")]})
+        state = run("RWA rows as a file", m, approve=lambda e: True, toolkits=["datalake"])
+        self.assertGreater(len(replay.agent_result(state, "sql_query-1")), config.QUERY_TEXT_ROWS)
         self.serve_mock(users={"analyst": "test-pass"})
         env = {**os.environ, "ANALYSIS_USER": "analyst", "ANALYSIS_INPUTS": str(config.inputs_dir())}
         out = subprocess.run([sys.executable, str(replay.export(state))], input="test-pass\n", capture_output=True,
                              text=True, env=env, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertRegex(out.stdout, r"export_query-1\s+MATCH")
+        self.assertRegex(out.stdout, r"sql_query-1\s+MATCH")
 
 
 class TwoConnectors(TempDirs):

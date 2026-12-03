@@ -208,8 +208,21 @@ class AppSmoke(TempDirs):
         quiet = grids()                                               # the answer's table and its source
         at.toggle(key="verbose").set_value(True).run()
         self.assertEqual(grids(), quiet + 1)                          # the step's result, as a grid
-        shown = " ".join(e.value for e in list(at.text) + list(at.markdown) + list(at.code))
-        self.assertNotIn('"2026Q1", 12.54', shown)
+
+    def test_verbose_shows_what_each_model_call_sent_to_the_backend_and_got_back(self):
+        at = AppTest.from_file(APP, default_timeout=30)
+        at.run()
+        at.chat_input(key="goal").set_value("Compute the latest capital ratio").run()
+        at.button(key="approve").click().run()
+        open_section(at, steps_key(at))
+        codes = lambda: [c.value for c in at.code]                    # noqa: E731
+        self.assertFalse(any("<goal>" in c for c in codes()))          # Verbose off: no prompts
+        at.toggle(key="verbose").set_value(True).run()
+        captions = " ".join(c.value for c in at.caption)
+        self.assertIn("Input (sent to the backend)", captions)
+        self.assertIn("**planner**", captions)                         # the plan's call, under the plan
+        self.assertTrue(any("<goal>" in c and "Compute the latest capital ratio" in c for c in codes()))
+        self.assertTrue(any('"plan": [' in c for c in codes()))       # its reply, laid out as lines
 
     def test_slash_command_adds_tools_for_the_session_until_it_ends(self):
         self.lake_off()

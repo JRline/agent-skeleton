@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     backend: Literal["fake", "ollama", "claude", "chatgpt", "langchain", "prod"] = Field("fake", alias="LLM_BACKEND")
     prod_api_module: str = Field("existing_api_module", alias="PROD_API_MODULE")
     lc_model: str = Field("", alias="LC_MODEL")
-    export_max_rows: int = Field(5_000_000, gt=0, alias="EXPORT_MAX_ROWS")
+    query_max_rows: int = Field(0, ge=0, alias="QUERY_MAX_ROWS")      # 0: no limit
     extensions_dir: Path = Field(_HOME / "extensions", alias="AGENT_EXTENSIONS")
     skills_dir: Path | None = Field(None, alias="AGENT_SKILLS")
     toolkits_dir: Path | None = Field(None, alias="AGENT_TOOLKITS")
@@ -72,10 +72,11 @@ MODEL_RETRIES = 3
 # ---------------------------------------------------------------- data (connectors and datasets: extensions/connectors/)
 # Data sources are remote and read-only: nothing is ever loaded or written to them, and their data is never inside
 # sandbox/ (that is the user's local files). Which connectors are on: CONNECTORS (default all; agent/connectors).
-MAX_SQL_ROWS = 5000             # rows a query may return; more is an error that asks for aggregation in SQL
-# export_query streams rows straight to a CSV in the run's outputs (never into memory or the prompt), so its cap only
-# protects the shared server and the disk.
-EXPORT_MAX_ROWS = _ENV.export_max_rows
+# sql_query streams every row of a result to its saved table (never into memory or the prompt: the model sees the
+# row count and the first rows), so one tool serves analysis and file extracts alike. An optional cap on the rows a
+# query may return (QUERY_MAX_ROWS, default 0 = no limit) protects a shared server; over it the query is refused.
+QUERY_MAX_ROWS = _ENV.query_max_rows
+QUERY_TEXT_ROWS = 5000          # a result up to this size is also kept whole as text (sources, the reviewer)
 UI_MAX_DOWNLOAD_MB = 200        # larger result files are not offered as an in-page download (the path is shown)
 LAKE_META_TTL_S = 600           # datasets, columns and partitions are cached this long (one round trip per session)
 READ_FILE_STORED_ROWS = 200     # read_file stores this many rows under its ref; the file itself stays the source
@@ -103,12 +104,13 @@ STEPS_PER_PLAN_STEP = _ENV.steps_per_plan_step
 MAX_REPAIRS = 2                 # JSON repair attempts at effort "none" before escalating
 MAX_REVIEW_ROUNDS = 2
 MAX_ACTION_REJECTIONS = 2       # requests sent back before the user is asked anyway (with the reviewer's notes)
-REVIEWED_TOOLS = ("sql_query", "export_query", "run_python", "read_file")   # checked by the reviewer before approval           # reviewer rejections before finishing with warnings
+REVIEWED_TOOLS = ("sql_query", "run_python", "read_file")   # checked by the reviewer before approval
 MAX_CONSECUTIVE_ERRORS = 2      # unparseable replies in a row before aborting
 MAX_REPEATS = 2                 # identical tool calls in a row before aborting
 PROMPT_BUDGET_TOKENS = 6000     # rough budget per model call (chars / 4)
 RECENT_TURNS = 6                # exchanges kept verbatim before summarising
 MAX_FACTS = 30
+LOG_PROMPT_CHARS = 100_000      # the prompt each model call sent, kept in log.jsonl (Verbose shows it)
 OBS_PREVIEW_CHARS = 1500        # observation text sent back to the model
 KEEP_FULL_RESULTS = 3           # tool results the model sees in full; older ones shrink to one line with their ref
 SHORT_RESULT_CHARS = 300        # results this short are never shortened

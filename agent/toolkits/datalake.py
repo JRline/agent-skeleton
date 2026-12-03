@@ -7,7 +7,7 @@ import json
 from pydantic import BaseModel, Field
 
 from .. import config
-from ..tools import ToolContext, ToolError, tool, _save_work, _table_preview
+from ..tools import ToolContext, tool
 
 _GUIDANCE = ("Datasets live on remote, read-only data sources (connectors): nothing can be loaded, uploaded or "
              "written to them. Attached files (INPUT FILES) are local and never part of them: read and analyse "
@@ -19,7 +19,7 @@ _GUIDANCE = ("Datasets live on remote, read-only data sources (connectors): noth
              "SQL is for extraction and aggregation only: apply the required filters, select only the dates, "
              "scenario and resource you need, and GROUP BY to the level the analysis needs (e.g. date x "
              "division, never leaf rows). Datasets hold billions of rows on shared servers, so keep each extract "
-             "small; a result over the row cap is refused, not truncated. Analysis (changes, averages over "
+             "small. Analysis (changes, averages over "
              "dates, ratios, utilisation, ranking) is done afterwards with run_python on the saved extracts. "
              "For a point-in-time question, first find the latest date of that resource and scenario "
              "(MAX(as_of_date)), together with the extract if possible. "
@@ -27,10 +27,10 @@ _GUIDANCE = ("Datasets live on remote, read-only data sources (connectors): noth
              "directly and pass its path to run_python; never re-read it only to cite it. An identical query "
              "that already ran is not run again (its saved result is reused); a query the user asked you to "
              "correct is a new query: send the corrected one. "
-             "When the user wants the rows themselves as a file (an export or extract to download, not an "
-             "analysis), use export_query: it writes every row to a CSV for the user, beyond the sql_query row "
-             "cap, and shows you only the row count and the first rows. Still apply the required filters and "
-             "select only the columns asked for; the file is shown with your final answer.")
+             "When the user wants the rows themselves as a file (an extract to download), query them once with "
+             "sql_query, with the required filters and only the columns asked for, and list that table under "
+             "tables in your final answer: the user downloads it there. Do not query the same rows again or "
+             "check a table against the query it came from.")
 
 
 def _dataset_rules() -> str:
@@ -135,63 +135,56 @@ def _sql_problem(args) -> str | None:
     return static_problem(args.sql)
 
 
-@tool("sql_query", "Run one read-only SQL SELECT on datasets of one connector; filter and aggregate in SQL. The full result "
-      f"(at most {config.MAX_SQL_ROWS} rows) is saved as a work table (path in the reply) for run_python, "
-      "read_file or save_table. A repeated identical query reuses its saved table. Each query needs the user's "
-      "approval (it reads a data source).", SqlArgs, risky=_queries_lake, check=_sql_problem,
-      timeout_s=lambda: config.SQL_TIMEOUT_S)
+def _limit_note() -> str:
+    return (f" At most {config.QUERY_MAX_ROWS:,} rows: aggregate or filter larger results."
+            if config.QUERY_MAX_ROWS else "")
+
+
+@tool("sql_query", "Run one read-only SQL SELECT on datasets of one connector; filter and aggregate in SQL. "
+      "Every row of the result is saved as a table (path in the reply) for run_python, read_file or save_table; "
+      "you see its row count and first rows, never the whole table. It is also the way to give the user the rows "
+      "as a file: list the table under tables in your final answer and the user downloads it there. A repeated "
+      "identical query reuses its saved table. Each query needs the user's approval (it reads a data source)."
+      + _limit_note(), SqlArgs, risky=_queries_lake, check=_sql_problem, timeout_s=lambda: config.SQL_TIMEOUT_S)
 def sql_query(args: SqlArgs, ctx: ToolContext):
+    """One query tool for analysis and file extracts alike: the result streams to its table, so a large one never
+    sits in memory or in the prompt."""
     from ..datalake import lake_for
-    from ..tools import _load_table
+    from ..tools import _FLOAT, _work_path
     key = " ".join(args.sql.split()).rstrip(";").strip()          # same query, whatever the whitespace
     cache_file = ctx.run_dir / "sql_cache.json"
     cache = json.loads(cache_file.read_text()) if cache_file.is_file() else {}
     hit = cache.get(key)
     if hit and not args.refresh and (config.SANDBOX_DIR / hit["path"]).is_file():
-        df = _load_table(config.SANDBOX_DIR / hit["path"])
-        return _table_preview(df, hit["path"], f" (reused: the same query already ran as {hit['ref']}; "
-                                               "not sent to the lake again)")
-    df, truncated = lake_for(args.sql, ctx.run_id).query(args.sql)
-    if truncated:
-        raise ToolError(f"The query returns more than {config.MAX_SQL_ROWS} rows, so nothing was saved. Aggregate "
-                        "in SQL to the level the goal needs (GROUP BY the dimensions asked for, SUM/COUNT/AVG the "
-                        "measures) and filter with WHERE (dates, entity, slice), then run it again. If the user "
-                        "wants these rows as a file (an export, not an analysis), use export_query instead.")
-    path = _save_work(df, ctx, args.save_as)
-    cache[key] = {"path": path, "ref": ctx.ref or "an earlier step", "rows": len(df)}
+        return _file_preview(hit["path"], f" (reused: the same query already ran as {hit['ref']}; "
+                                          "not sent to the lake again)")
+    path, rel = _work_path(ctx, args.save_as)
+    _, rows = lake_for(args.sql, ctx.run_id).export(args.sql, path, float_format=_FLOAT)
+    if rows <= config.QUERY_TEXT_ROWS:                 # small: the next step loads it without parsing the CSV
+        import pandas as pd
+
+        from .. import tablecache
+        tablecache.store(path, pd.read_csv(path))
+    cache[key] = {"path": rel, "ref": ctx.ref or "an earlier step", "rows": rows}
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(json.dumps(cache, indent=1))
-    return _table_preview(df, path)
+    return _file_preview(rel)
 
 
-class ExportArgs(BaseModel):
-    sql: str = Field(description="One read-only SELECT on the datasets of one connector, with the required filters "
-                                 "and only the columns the user asked for")
-    name: str = Field(description="File name for the user, ending in .csv, e.g. exposures_2026Q3.csv")
-
-
-@tool("export_query", "Export the rows of one read-only SQL SELECT to a CSV file for the user (an extract to "
-      f"download), up to {config.EXPORT_MAX_ROWS:,} rows. Use it only when the user wants the data itself as a "
-      "file; for analysis use sql_query. Returns the file path, row count and the first rows, never the whole "
-      "table. Needs the user's approval (it reads a data source and writes a file).", ExportArgs, risky=True,
-      check=_sql_problem, timeout_s=lambda: config.SQL_TIMEOUT_S)
-def export_query(args: ExportArgs, ctx: ToolContext):
-    import re
-
+def _file_preview(rel: str, note: str = ""):
+    """What the model sees of a saved result: its size and first rows. The stored text (sources, the reviewer)
+    holds the whole table up to QUERY_TEXT_ROWS rows, else its first rows and where the rest is."""
     import pandas as pd
 
-    from ..datalake import lake_for
-    name = args.name if args.name.lower().endswith(".csv") else f"{args.name}.csv"
-    if not re.fullmatch(r"[\w.\- ]{1,100}\.csv", name):
-        raise ToolError("Use a plain file name ending in .csv.")
-    out_dir = config.outputs_dir(ctx.run_id)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stem, n, path = name[:-4], 2, out_dir / name
-    while path.exists():                    # never overwrite an earlier export: answers point at it
-        path, n = out_dir / f"{stem}_{n}.csv", n + 1
-    cols, rows = lake_for(args.sql, ctx.run_id).export(args.sql, path)
-    rel = path.relative_to(config.SANDBOX_DIR).as_posix()
+    from ..tools import _FLOAT, ToolOutput
+    path = config.SANDBOX_DIR / rel
+    head = pd.read_csv(path, nrows=config.QUERY_TEXT_ROWS + 1)
+    rows = len(head) if len(head) <= config.QUERY_TEXT_ROWS else sum(1 for _ in open(path)) - 1
     size = path.stat().st_size / 1e6
-    head = pd.read_csv(path, nrows=10).to_csv(index=False) if rows else ""
-    return (f"rows={rows}; columns={cols}; saved as {rel} (exported, {size:.1f} MB). The file is for the user and "
-            f"is shown with your final answer. First rows:\n{head}")
+    line = (f"rows={rows}; columns={list(head.columns)}; saved as {rel}{note}"
+            + (f" ({size:,.1f} MB)" if size >= 1 else "") + "\n")
+    whole = rows <= config.QUERY_TEXT_ROWS
+    full = head if whole else head.head(200)
+    return ToolOutput(line + head.head(20).to_csv(index=False, float_format=_FLOAT),
+                      line + full.to_csv(index=False, float_format=_FLOAT)
+                      + ("" if whole else f"... the first 200 of {rows:,} rows; the whole table is {rel}\n"))

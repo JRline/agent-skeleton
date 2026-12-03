@@ -147,46 +147,50 @@ class Lake:
         return [d for d in self.connector.datasets if d in found]
 
     def query(self, sql: str, max_rows: int | None = None) -> tuple[pd.DataFrame, bool]:
-        """Run one checked query, limited on the server to max_rows + 1. Returns (rows, truncated)."""
+        """Run one checked query into memory, limited on the server to max_rows + 1 when a limit is given (or
+        QUERY_MAX_ROWS is set). Returns (rows, truncated). For small lookups; sql_query streams with `export`."""
         sql = check_select(sql, self.list_datasets())
         check_required_filters(sql, required_filters())
-        limit = max_rows or config.MAX_SQL_ROWS
+        limit = max_rows if max_rows is not None else config.QUERY_MAX_ROWS
         conn = self.connect()
         try:
             cur = conn.cursor()
-            cur.execute(self._limit(sql, limit + 1))
+            cur.execute(self._limit(sql, limit + 1) if limit else sql)
             cols = [d[0] for d in cur.description]
-            rows = cur.fetchmany(limit + 1)
+            rows = cur.fetchmany(limit + 1) if limit else [r for chunk in iter(lambda: cur.fetchmany(10_000), [])
+                                                           for r in chunk]
         except LakeError:
             raise
         except Exception as e:
             raise LakeError(f"Query failed: {credentials.scrub(str(e))}") from None
         finally:
             conn.close()
-        return pd.DataFrame([tuple(r) for r in rows[:limit]], columns=cols), len(rows) > limit
+        truncated = bool(limit) and len(rows) > limit
+        return pd.DataFrame([tuple(r) for r in (rows[:limit] if limit else rows)], columns=cols), truncated
 
-    def export(self, sql: str, path, max_rows: int | None = None, chunk: int = 10_000) -> tuple[list[str], int]:
+    def export(self, sql: str, path, max_rows: int | None = None, chunk: int = 10_000,
+               float_format: str | None = None) -> tuple[list[str], int]:
         """Stream one checked query into a CSV file, chunk by chunk, so a large table never sits in memory (or in
-        the prompt). Limited on the server to max_rows + 1; over the limit the partial file is removed and the
-        query refused. Returns (columns, rows written)."""
-        import csv
+        the prompt). With a row limit (max_rows, or QUERY_MAX_ROWS when set) the server is asked for limit + 1
+        rows; over the limit the partial file is removed and the query refused. Returns (columns, rows written)."""
         sql = check_select(sql, self.list_datasets())
         check_required_filters(sql, required_filters())
-        limit = max_rows or config.EXPORT_MAX_ROWS
+        limit = max_rows if max_rows is not None else config.QUERY_MAX_ROWS
         conn = self.connect()
         written = 0
         try:
             cur = conn.cursor()
-            cur.execute(self._limit(sql, limit + 1))
+            cur.execute(self._limit(sql, limit + 1) if limit else sql)
             cols = [d[0] for d in cur.description]
             with open(path, "w", newline="") as f:
-                out = csv.writer(f)
-                out.writerow(cols)
+                pd.DataFrame(columns=cols).to_csv(f, index=False)
                 while rows := cur.fetchmany(chunk):
-                    if written + len(rows) > limit:
-                        raise LakeError(f"The export has more than {limit:,} rows (EXPORT_MAX_ROWS). Filter it "
-                                        "further (dates, entity, slice) or split it into several exports.")
-                    out.writerows(rows)
+                    if limit and written + len(rows) > limit:
+                        raise LakeError(f"The query returns more than {limit:,} rows (QUERY_MAX_ROWS), so nothing "
+                                        "was saved. Aggregate in SQL to the level the goal needs (GROUP BY, SUM) "
+                                        "and filter with WHERE (dates, entity, slice), or split it.")
+                    pd.DataFrame([tuple(r) for r in rows], columns=cols).to_csv(
+                        f, header=False, index=False, float_format=float_format)
                     written += len(rows)
         except Exception as e:
             path.unlink(missing_ok=True)                       # never leave a partial file that looks complete

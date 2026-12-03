@@ -102,6 +102,7 @@ class ModelLog(BaseCallbackHandler):
             model=meta.get("model") or meta.get("model_name") or params.get("model") or params.get("_type"), latency_ms=round((time.perf_counter() - t0) * 1000),
             prompt_tokens=meta.get("prompt_tokens", 0), repairs=meta.get("repairs", 0),
             **{k: meta[k] for k in ("channel", "send", "sent_tokens") if k in meta},
+            **({"prompt": meta["prompt"]} if meta.get("prompt") else {}),
             output=meta.get("raw") or msg.text or json.dumps(msg.tool_calls))
 
     def on_llm_error(self, error, *, run_id, **kw):

@@ -127,8 +127,8 @@ _NAME = re.compile(r"[A-Za-z0-9_\-]{1,60}")
 _FLOAT = "%.10g"     # 12.47 - 7.0 is stored as 5.47, not 5.470000000000001
 
 
-def _save_work(df, ctx: ToolContext, save_as: str) -> str:
-    """Store a table in the run's scratch folder and return its sandbox path for later tools."""
+def _work_path(ctx: ToolContext, save_as: str):
+    """A new file for a table in the run's scratch folder: (path, sandbox path for later tools)."""
     if not _NAME.fullmatch(save_as):
         raise ToolError("save_as must be a short name: letters, digits, _ or -.")
     out_dir = config.work_dir(ctx.run_id)
@@ -136,7 +136,14 @@ def _save_work(df, ctx: ToolContext, save_as: str) -> str:
     name, n = save_as, 2
     while (out_dir / f"{name}.csv").exists():      # never overwrite an earlier step's table: answers point at it
         name, n = f"{save_as}_{n}", n + 1
-    df.to_csv(out_dir / f"{name}.csv", index=False, float_format=_FLOAT)
+    return out_dir / f"{name}.csv", f"work/{ctx.run_id}/{name}.csv"
+
+
+def _save_work(df, ctx: ToolContext, save_as: str) -> str:
+    """Store a table in the run's scratch folder and return its sandbox path for later tools."""
+    path, rel = _work_path(ctx, save_as)
+    df.to_csv(path, index=False, float_format=_FLOAT)
+    out_dir, name = path.parent, path.stem
     from . import tablecache
     tablecache.store(out_dir / f"{name}.csv", df)              # the next step loads it without parsing
     return f"work/{ctx.run_id}/{name}.csv"

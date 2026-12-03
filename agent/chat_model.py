@@ -28,6 +28,7 @@ from langchain_core.utils.json import parse_json_markdown
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from . import config
+from .adapter import render
 from .protocol import extract_json
 
 PROTOCOL = """## Reply protocol
@@ -168,6 +169,8 @@ class TextChatModel(BaseChatModel):
         for attempt in range(config.MAX_REPAIRS + 2):
             if hasattr(self.chat, "last_send"):
                 self.chat.last_send = None
+            if hasattr(self.chat, "last_payload"):
+                self.chat.last_payload = None
             reply = self.chat.complete(msgs, effort=effort, stop=stop, purpose=self.purpose,
                                        conversation=_thread())
             try:
@@ -187,6 +190,8 @@ class TextChatModel(BaseChatModel):
             message.response_metadata.update(
                 effort=effort, repairs=attempt, model=self.chat.model_id(effort),
                 prompt_tokens=sum(len(m["content"]) for m in msgs) // 4, raw=reply[:4000],
+                # What the backend received: in session mode only the new part it was sent; else the whole prompt
+                prompt=(getattr(self.chat, "last_payload", None) or render(msgs))[:config.LOG_PROMPT_CHARS],
                 **({"channel": sent["channel"], "send": sent["mode"], "sent_tokens": sent["sent_tokens"]}
                    if sent else {}))
             return ChatResult(generations=[ChatGeneration(message=message)])

@@ -16,6 +16,7 @@ class RecordingLake:
 
     def __init__(self, rows=3):
         self.sent, self.rows, self.view_calls = [], rows, 0
+        self.left: list = []
 
     def connect(self):
         lake = self
@@ -25,9 +26,11 @@ class RecordingLake:
 
             def execute(self, sql):
                 lake.sent.append(sql)
+                lake.left = [(i, i * 10) for i in range(lake.rows)]
 
-            def fetchmany(self, n):
-                return [(i, i * 10) for i in range(min(n, lake.rows))]
+            def fetchmany(self, n):                      # the rows once, then nothing (the result is read out)
+                rows, lake.left = lake.left[:n], lake.left[n:]
+                return rows
 
         class Conn:
             def cursor(self):
@@ -54,13 +57,16 @@ class RecordingLake:
 
 
 class LakeLimits(TempDirs):
-    def test_every_query_asks_the_server_for_a_limited_number_of_rows(self):
+    def test_a_query_is_sent_as_written_unless_a_row_limit_is_set(self):
         rec = RecordingLake()
         lake = rec.lake("rec-1")
-        lake.query("SELECT a, b FROM v ORDER BY a")
+        df, truncated = lake.query("SELECT a, b FROM v ORDER BY a")         # QUERY_MAX_ROWS is off by default
+        self.assertEqual((rec.sent[0], len(df), truncated), ("SELECT a, b FROM v ORDER BY a", 3, False))
         lake.describe("v")
-        self.assertEqual(rec.sent[0], f"SELECT a, b FROM v ORDER BY a LIMIT {config.MAX_SQL_ROWS + 1}")
         self.assertEqual(rec.sent[1], "SELECT * FROM v LIMIT 0")             # columns only, no data rows
+        with mock.patch.object(config, "QUERY_MAX_ROWS", 2):
+            df, truncated = lake.query("SELECT a, b FROM v ORDER BY a")
+        self.assertEqual((rec.sent[2], len(df), truncated), ("SELECT a, b FROM v ORDER BY a LIMIT 3", 2, True))
 
     def test_a_query_with_its_own_limit_is_wrapped(self):
         self.assertEqual(limit_sql("SELECT a FROM v LIMIT 10", 6), "SELECT * FROM (SELECT a FROM v LIMIT 10) AS limited_q LIMIT 6")
@@ -114,7 +120,7 @@ class SqlTool(TempDirs):
         return ToolContext(run_id="r1", run_dir=config.RUNS_DIR / "r1")
 
     def test_too_many_rows_is_refused_with_advice_to_aggregate(self):
-        with mock.patch.object(config, "MAX_SQL_ROWS", 10):
+        with mock.patch.object(config, "QUERY_MAX_ROWS", 10):              # optional; off by default
             obs = dispatch("sql_query", {"sql": f"SELECT * FROM usage_limits WHERE {DAY}", "save_as": "all"},
                            self.ctx(), "sql_query-1")
         self.assertFalse(obs["ok"])
@@ -123,7 +129,7 @@ class SqlTool(TempDirs):
 
     def test_the_same_query_is_not_sent_twice(self):
         sql = f"SELECT division, SUM(amount) AS rwa FROM usage_limits WHERE {DAY} GROUP BY division"
-        with mock.patch.object(Lake, "query", autospec=True, side_effect=Lake.query) as q:
+        with mock.patch.object(Lake, "export", autospec=True, side_effect=Lake.export) as q:
             first = dispatch("sql_query", {"sql": sql, "save_as": "t"}, self.ctx(), "sql_query-1")
             again = dispatch("sql_query", {"sql": "  " + sql.replace(" ", "\n  ") + ";", "save_as": "t2"},
                              self.ctx(), "sql_query-2")
@@ -297,9 +303,9 @@ class RequestReview(TempDirs):
         self.assertEqual(state["events"][-1]["payload"]["reviewer_notes"], ["Scans every date"])
 
     def test_writes_are_not_reviewed_as_requests(self):
-        """export_query is reviewed for its query (it reads the lake); its only write is the user's own file."""
+        """Requests that read data or run code are reviewed before the user is asked."""
         from agent.config import REVIEWED_TOOLS
-        self.assertEqual(set(REVIEWED_TOOLS), {"sql_query", "export_query", "run_python", "read_file"})
+        self.assertEqual(set(REVIEWED_TOOLS), {"sql_query", "run_python", "read_file"})
 
 
 class SqlFormat(TempDirs):

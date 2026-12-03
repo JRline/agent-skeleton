@@ -111,7 +111,7 @@ docs/               # all documentation; gpt_prompts/ for scripts/gpt_pack.py
 runs/               # runtime: one folder per conversation (state.json, log.jsonl, outputs/); checkpoints.sqlite
 sandbox/            # runtime: the only folder tools may read or write
   inputs/           # input files (uploads land here)
-  outputs/<run>/    # files written by write_file / save_table / export_query (approval needed)
+  outputs/<run>/    # files written by write_file / save_table (approval needed)
   work/<run>/       # scratch tables from sql_query and run_python (no approval: not user-facing)
   context/          # user's context documents (definitions, methodology)
 ```
@@ -297,7 +297,7 @@ skill, toolkit or example only adds files under `extensions/` (and tests); it do
   toolkit is not offered again. All of these pauses are LangGraph interrupts, answered with `resolve_pending`.
 
 ### Built-in tools (by toolkit: files = read_file, write_file, save_table; docs = recall, search_docs;
-analysis = run_python; datalake = list_datasets, describe_dataset, sql_query, export_query; core = ask_user)
+analysis = run_python; datalake = list_datasets, describe_dataset, sql_query; core = ask_user)
 
 | Tool | Purpose | Returns | Risky |
 |---|---|---|---|
@@ -307,8 +307,7 @@ analysis = run_python; datalake = list_datasets, describe_dataset, sql_query, ex
 | `recall` / `search_docs` | Keyword search in the run's memory / context documents | snippets with source | no |
 | `run_python` | Model-written pandas code for every calculation (see below) | agreed JSON result + work table | **yes** |
 | `list_datasets` / `describe_dataset` | Datasets by connector with meaning, required filters, columns and partitions (catalogue and dataset files; no data rows) | text | no |
-| `sql_query` | One read-only SELECT on datasets of one connector (filtered and aggregated) | preview + saved work table path | **yes**; no when a repeat is answered from its saved result |
-| `export_query` | The rows of one read-only SELECT as a CSV for the user (an extract to download), up to `EXPORT_MAX_ROWS` | row count, columns, first rows + file path in `outputs/<run>/` | **yes** |
+| `sql_query` | One read-only SELECT on datasets of one connector, for an analysis or the rows as a file alike (one tool: there is no separate export) | row count, columns, first rows + the saved table's path (every row) | **yes**; no when a repeat is answered from its saved result |
 | `ask_user` | Pause and ask the human | the answer | no |
 
 **Arithmetic is done by code, never by the model.** One tool, `run_python`, replaces the per-operation tools of
@@ -415,23 +414,21 @@ preview, and the `read_range(path, sheet, range, header_rows)` call that loads a
 allowed at run time only, so pandas date parsing works; the static check still refuses them in the code.
 
 **IO cost.** Datasets can hold billions of rows and input files 50k+, so the design avoids needless reads:
-- Every query asks the server for at most `MAX_SQL_ROWS` + 1 rows (`datalake.limit_sql`, written by sqlglot in
-  the connector's `dialect`: LIMIT, TOP or FETCH FIRST; a query with its own limit is wrapped so the cap never
-  raises it; a connection kind may still supply `limit_sql`). The query then runs as sqlglot writes it back in the
-  same dialect, so `dialect` must name the server's dialect. Columns come from a
-  zero-row query; `describe_dataset` returns no data rows.
-- A result over `MAX_SQL_ROWS` is refused, not truncated: nothing is saved and the model is told to filter (WHERE)
-  and aggregate (GROUP BY, SUM/COUNT/AVG) in SQL to the level the goal needs, then run it again (or, when the
-  user wants the rows themselves as a file, to use `export_query`).
-- An export (`export_query`, `Lake.export`) is the one way past `MAX_SQL_ROWS`, for a user who wants the data itself,
-  not an analysis. The rows stream from the cursor (`fetchmany` in chunks) straight into a CSV in
-  `outputs/<run>/`, so the table is never held in memory or sent to the model: the model gets the row count, the
-  columns and the first rows. The server is asked for at most `EXPORT_MAX_ROWS` + 1 rows (default 5,000,000);
-  over that, or when the server cuts the result at its own limit, the partial file is removed and the export
-  refused. The same checks as `sql_query` apply (`check_select`, required filters, request review, approval).
-  The file is attached to the answer even if the model does not list it under `tables` (`loop._exports`); a
-  name without `.csv` gets it. The UI shows its first `UI_MAX_GRID_ROWS` rows and offers the
-  download up to `UI_MAX_DOWNLOAD_MB` (a larger file is shown by its path on disk).
+- A query runs as written by default: there is no row limit (`QUERY_MAX_ROWS`, default 0). Its rows stream from
+  the cursor (`fetchmany` in chunks, `Lake.export`) straight into its saved table in `work/<run>/`, so a large
+  result is never held in memory or sent to the model: the model gets the row count, the columns and the first
+  rows, and the stored text keeps the whole table up to `QUERY_TEXT_ROWS` rows (else its first 200 and the path).
+  The same tool serves an analysis and the rows as a file: the agent lists the table under `tables` and the user
+  downloads it with the answer (the UI shows its first `UI_MAX_GRID_ROWS` rows and offers the download up to
+  `UI_MAX_DOWNLOAD_MB`; a larger file is shown by its path on disk). There is no separate export, so the same rows
+  are never queried twice.
+- With `QUERY_MAX_ROWS` set, the server is asked for at most that many + 1 rows (`datalake.limit_sql`, written by
+  sqlglot in the connector's `dialect`: LIMIT, TOP or FETCH FIRST; a query with its own limit is wrapped so the cap
+  never raises it; a connection kind may still supply `limit_sql`), and a larger result is refused, not truncated:
+  the partial table is removed and the model is told to filter (WHERE) and aggregate (GROUP BY, SUM/COUNT/AVG) in
+  SQL. A result the server cuts at its own limit is refused the same way. Columns come from a zero-row query;
+  `describe_dataset` returns no data rows. The query runs as sqlglot writes it back in the same dialect, so
+  `dialect` must name the server's dialect.
 - Required filters are standing background, not errors: each dataset file's `default_filters` (recommended
   values, e.g. `partition_key = 'FY2025' AND … AND version = 'CLOSED' AND method = 'BOOKED'`) and the required filters are
   rendered into the datalake toolkit's guidance (`datalake.dataset_rules`; a toolkit's `guidance` may be a function)
@@ -808,7 +805,9 @@ if goal := st.chat_input("Describe the task"):
 `runs/<run_id>/log.jsonl` gets one line per event:
 `{ts, step, kind: model|tool|review|user|model_error|abort, purpose, effort, model, prompt_tokens, latency_ms, repairs,
 input, output, ref}` (session mode adds `channel`, `send`, `sent_tokens`). Model calls are logged by a LangChain
-callback (`lc_tools.ModelLog`) on every call the graph makes, with the raw reply; tool calls by the tool wrapper;
+callback (`lc_tools.ModelLog`) on every call the graph makes, with the raw reply and `prompt`, the exact text the
+backend received (in session mode only the new part sent; up to `LOG_PROMPT_CHARS`). The UI's Verbose mode shows
+both under each step: a call belongs to the first event at or after its timestamp. Tool calls are logged by the tool wrapper;
 reviews and user actions by the graph and the driver. `model` is the model that answered (the backend's optional
 `model_name(effort)`, else the backend name). The graph's checkpoints (`runs/checkpoints.sqlite`) hold every step's
 state as well. This is enough to replay a run, debug failures, and evidence how a result was produced.
@@ -822,8 +821,8 @@ cell by cell in VS Code / Spyder / Jupyter). The analysis comes first as plain c
   from its connector and are changed in the file, not by environment variables. The password is asked once per source and never stored. A result the server cut at its own row
   limit is an error, not a short table. Inputs from `ANALYSIS_INPUTS`; steps run in a scratch folder with their
   original paths.
-- Every read of the user's files, every successful `sql_query` and `export_query` (the export is written where the
-  agent wrote it and checked against that file) and every approved `run_python` code unchanged (indented one
+- Every read of the user's files, every successful `sql_query` (checked against its whole saved table, and an
+  `export_query` of an older run against its file) and every approved `run_python` code unchanged (indented one
   level), in order, each inside `with step("<ref>"):` with the reviewer's `explain` as a comment and its result in
   a variable named after its saved table or file (e.g. `rwa_by_division = run_sql(SQL, "sample_lake")`); each
   instruction and the user's answers as headings; failed or rejected attempts as comments. `read_range` is

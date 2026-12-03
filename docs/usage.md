@@ -34,10 +34,10 @@ How a session works, the tools and skills, the data lake and attachments, and th
 - **Connectors and datasets** (`extensions/connectors/`): a connector is one read-only data source (the data lake,
   a database, the local sample); each of its datasets (a table or view) is described by one file in its
   `datasets/` folder, and only described datasets can be queried. Tools `list_datasets` (by connector),
-  `describe_dataset` and `sql_query` (one read-only SELECT; the result is saved as a work table in
-  `sandbox/work/<run_id>/`). To get the rows themselves as a file, ask for an export: `export_query` writes every
-  row (up to `EXPORT_MAX_ROWS`, default 5,000,000) to a CSV in `sandbox/outputs/<run_id>/` after your approval, and
-  the agent sees only the row count and the first rows. A query reads datasets of one connector; to combine connectors, the agent queries each
+  `describe_dataset` and `sql_query` (one read-only SELECT, after your approval). Every row of the result is saved
+  as a table in `sandbox/work/<run_id>/` and the agent sees only the row count and the first rows, so the same tool
+  serves an analysis and a file: to get the rows themselves, ask for them and download the table listed with the
+  answer. A query reads datasets of one connector; to combine connectors, the agent queries each
   and joins the extracts with `run_python`. Nothing is ever loaded, uploaded or written to a data source, and
   attached files are never part of one: they are local inputs, read with `read_file` / `run_python`. Writes are
   refused twice: by `check_select` and by the read-only connection (account). How to add one: `docs/extensions.md`.
@@ -87,9 +87,10 @@ How a session works, the tools and skills, the data lake and attachments, and th
   documentation (`list_datasets`, `describe_dataset`: catalogue and dataset files, no data rows) do not ask.
   SQL extracts and aggregates; Python analyses the small extracts.
 - **IO cost** (datasets can hold billions of rows, input files 50k+):
-  - every query asks the server for at most `MAX_SQL_ROWS` + 1 rows (`LIMIT`, `TOP` or `FETCH FIRST`,
-    in the connector's `dialect`); a result over the cap is refused with advice to filter and aggregate in SQL, never truncated
-    (an export, `export_query`, has its own cap, `EXPORT_MAX_ROWS`, and streams to a file);
+  - a result streams to its table in chunks, never held in memory or sent to the model; an optional row limit,
+    `QUERY_MAX_ROWS` (default 0: off), asks the server for at most that many + 1 rows (`LIMIT`, `TOP` or
+    `FETCH FIRST`, in the connector's `dialect`) and refuses a larger result with advice to filter and aggregate in
+    SQL, never truncating it;
   - datasets, columns and partitions are fetched once per `LAKE_META_TTL_S`; the same SQL in a conversation reuses its
     saved table (`refresh: true` forces a new query);
   - large datasets set `required_filters` in their file; unfiltered queries are refused;
@@ -123,7 +124,7 @@ How a session works, the tools and skills, the data lake and attachments, and th
     own source. A source is a server over ODBC (the connection string from its connector; your user ID in `ANALYSIS_USER`; the password is asked once per source) or the mock lake server.
     Each source keeps its own settings (from its connector); change them in the file. Input files from
     `ANALYSIS_INPUTS`.
-  - **Steps**: every read of your files, every successful `sql_query` and `export_query` and every approved
+  - **Steps**: every read of your files, every successful `sql_query` and every approved
     `run_python` code, unchanged and in order, each with the reviewer's plain explanation as a comment and its result in a named
     variable (e.g. `rwa_by_division = run_sql(SQL, "sample_lake")`); each instruction and your answers to the
     agent's questions as headings. Failed or rejected attempts are kept as comments. Each step runs inside

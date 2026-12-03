@@ -150,9 +150,9 @@ from the connector's optional `sample.py` (git-ignored `data/`, never inside `sa
   full docs; the request check gets the current step only; old tool results and calls are shortened (refs kept);
   no repeated dataset docs. Three Haiku tasks score 1.00 at 1.8k / 3.6k / 4.1k tokens per call, level with main
   (1.9k / 3.4k / 4.1k). 289 unit tests pass.
-- Exports (2026-10-29): `export_query` (datalake toolkit) streams the rows of one approved SELECT to a CSV in
-  `sandbox/outputs/<run>/`, past the `MAX_SQL_ROWS` analysis cap, up to `EXPORT_MAX_ROWS` (5,000,000); the model
-  sees only the row count and first rows. The file is always attached to the answer.
+- One query tool (2026-10-29): `sql_query` streams every row of a result to its saved table and the model sees
+  only the row count and first rows, so it serves analysis and file extracts alike (`export_query` is gone; older
+  runs still display and replay). The row limit `QUERY_MAX_ROWS` is optional, default 0 = off.
   The `api` backend is now called `chatgpt`. 300 unit tests pass.
 - Replay check (2026-10-29): full golden eval on Haiku scored 0.91 (15 tasks). All 15 replay scripts run, every
   step MATCHes, and every number in the answers is traced (notes totals included); against restated data the

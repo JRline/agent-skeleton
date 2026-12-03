@@ -140,6 +140,7 @@ variable named.
 | `AGENT_MAX_STEPS` | `15` | tool steps per instruction, at least |
 | `AGENT_STEPS_PER_PLAN_STEP` | `3` | a longer plan gets this many steps per plan step |
 | `SQL_TIMEOUT_S` | `900` | longest a lake query may run (15 minutes) |
+| `QUERY_MAX_ROWS` | `0` (off) | optional cap on the rows one query may return; a larger result is refused, not cut |
 | `TOOL_TIMEOUT_S` | `30` | time limit for every other tool call |
 | `AGENT_HOME` | project folder | where `runs/` and `sandbox/` live |
 | `OLLAMA_URL`, `OLLAMA_MODEL`, `OLLAMA_MODEL_MEDIUM`, `OLLAMA_THINK`, `OLLAMA_NUM_CTX` | | see `agent/backends/ollama_api.py` |

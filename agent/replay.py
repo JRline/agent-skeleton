@@ -167,6 +167,9 @@ def agent_result(state: dict, ref: str):
     text = (run_dir(state) / "outputs" / f"{ref}.txt").read_text()
     if ref.startswith("sql_query"):
         head, _, body = text.partition("\n")
+        saved = re.search(r"saved as (work/\S+\.csv)", head)
+        if saved and (config.SANDBOX_DIR / saved.group(1)).is_file():   # every row: the text keeps only the
+            return pd.read_csv(config.SANDBOX_DIR / saved.group(1))      # first ones of a large result
         return pd.read_csv(StringIO(body)) if body.strip() else pd.DataFrame(columns=_columns(head))
     out = json.loads(text)["result"]
     if out["type"] == "table":

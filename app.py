@@ -24,7 +24,7 @@ from agent.backends import ollama_api
 from agent.datalake import get_lake, needs_login
 from agent.loop import (DONE, abort, answer_timing, continue_with, describe_timing, load_state, new_state,
                         rename, resolve_pending, run_one_step)
-from agent.memory import list_conversations, read_log
+from agent.memory import list_conversations, read_log, run_dir
 from agent.extensions import basic_toolkits, parse_commands
 from agent.skills import get_skill, list_skills
 from agent.pysandbox import normalize_code
@@ -442,6 +442,53 @@ def explain_request(p: dict) -> None:
             st.code(changes, language="diff")
 
 
+MODEL_CALLS: dict[str, list[dict]] = {}   # event key -> the model calls that led to it (Verbose; model_calls_by_event)
+
+
+def event_key(ev: dict) -> str:
+    return f"{ev.get('ts')}|{ev['kind']}|{ev.get('step')}|{ev['payload'].get('tool')}"
+
+
+def model_calls_by_event(state: dict) -> dict[str, list[dict]]:
+    """Each model call with the event it led to. A call is logged when it ends, just before the event it produces
+    (planner -> plan; executor and request reviewer -> the step or approval; reviewer -> the answer), so it
+    belongs to the first event at or after its time (compared to the event's precision: older runs stored whole
+    seconds). Read again only when the log grows."""
+    log = run_dir(state) / "log.jsonl"
+    key = (state["run_id"], len(state["events"]), log.stat().st_size if log.is_file() else 0)
+    if ss.get("model_calls_key") != key:
+        calls, out, i = [c for c in read_log(state) if c["kind"] == "model"], {}, 0
+        for ev in state["events"]:
+            ts = str(ev.get("ts"))
+            while i < len(calls) and calls[i]["ts"][:len(ts)] <= ts:
+                out.setdefault(event_key(ev), []).append(calls[i])
+                i += 1
+        ss.model_calls, ss.model_calls_key = out, key
+    return ss.model_calls
+
+
+def _pretty(text: str) -> str:
+    """A JSON reply on one line, laid out so it reads (and scrolls) as lines."""
+    try:
+        return json.dumps(json.loads(text), indent=2, ensure_ascii=False)
+    except (ValueError, TypeError):
+        return text
+
+
+def show_model_calls(calls: list[dict]) -> None:
+    """Verbose: what each model call sent to the backend and what came back, in scrolling boxes."""
+    if not calls:
+        return
+    with section(f"Model input and output · {len(calls)} call{'s' if len(calls) > 1 else ''}"):
+        for c in calls:
+            st.caption(f"**{c.get('purpose')}** · effort {c.get('effort')} · {c.get('model') or c.get('backend')}"
+                       f" · {c.get('latency_ms')} ms" + (f" · repaired {c['repairs']}×" if c.get("repairs") else ""))
+            st.caption("Input (sent to the backend)")
+            scroll_code(c.get("prompt") or "(not recorded: this call was logged before prompts were kept)")
+            st.caption("Output (from the backend)")
+            scroll_code(_pretty(c.get("output") or c.get("error") or "(empty)"), "json")
+
+
 GROUPED = {"on": False}       # rendering inside a folded step list, where Streamlit allows no nested expanders
 
 
@@ -489,12 +536,12 @@ def render_event(ev: dict, verbose: bool) -> None:
             if verbose:
                 if p.get("thought"):
                     st.caption(p["thought"])
-                st.caption("Input")
+                st.caption("Tool input")
                 if p["input"].get("sql"):
                     scroll_code(format_sql(p["input"]["sql"]), "sql")
                 else:
                     scroll_code(json.dumps(p["input"], indent=2), "json")
-                st.caption("Output")
+                st.caption("Tool output")
                 show_output(str(p["obs"].get("result") or p["obs"].get("error")))
         elif kind == "precheck":
             st.markdown(f"🔍 Reviewer sent the `{p['tool']}` request back to the agent before asking you")
@@ -506,18 +553,15 @@ def render_event(ev: dict, verbose: bool) -> None:
             st.code(normalize_code(p["input"].get("code", "")), language="python")   # what will run
             if p["input"].get("tables"):
                 st.caption("Tables: " + ", ".join(f"{k} = {v}" for k, v in p["input"]["tables"].items()))
-        elif kind == "approval" and p["tool"] == "sql_query":
+        elif kind == "approval" and p["tool"] in ("sql_query", "export_query"):   # export_query: older runs
             st.markdown("**Approval requested:** run this query on the data lake")
             explain_request(p)
             st.code(format_sql(p["input"].get("sql", "")), language="sql")
-            st.caption(f"Read-only. The server returns at most {config.MAX_SQL_ROWS:,} rows; the result is saved as "
-                       f"`{p['input'].get('save_as', '')}` and later steps reuse it without asking again.")
-        elif kind == "approval" and p["tool"] == "export_query":
-            st.markdown(f"**Approval requested:** export this query to `{p['input'].get('name', '')}`")
-            explain_request(p)
-            st.code(format_sql(p["input"].get("sql", "")), language="sql")
-            st.caption(f"Read-only. Every row (up to {config.EXPORT_MAX_ROWS:,}) is written to a CSV file for you; "
-                       "the agent sees only the row count and the first rows.")
+            limit = f" at most {config.QUERY_MAX_ROWS:,} rows," if config.QUERY_MAX_ROWS else ""
+            st.caption(f"Read-only. Every row of the result{limit} is saved as "
+                       f"`{p['input'].get('save_as') or p['input'].get('name', '')}`, which you can download when "
+                       "the answer lists it; the agent sees only the row count and the first rows, and later steps "
+                       "reuse it without asking again.")
         elif kind == "approval" and p["tool"] == "read_file":
             st.markdown(f"**Approval requested:** read your file `{p['input'].get('path', '')}`")
             explain_request(p)
@@ -540,7 +584,7 @@ def render_event(ev: dict, verbose: bool) -> None:
             elif p.get("approved") and p.get("obs"):
                 st.markdown(f"Approved `{p.get('tool')}` · {step_summary(p['obs'])}")
                 if verbose:
-                    st.caption("Output")
+                    st.caption("Tool output")
                     show_output(str(p["obs"].get("result") or p["obs"].get("error")))
             else:
                 st.markdown(f"{'Approved' if p.get('approved') else 'Rejected'} `{p.get('tool')}`"
@@ -569,6 +613,8 @@ def render_event(ev: dict, verbose: bool) -> None:
             st.markdown(f"**{kind}**")
             if verbose:
                 st.json(p, expanded=False)
+        if verbose:
+            show_model_calls(MODEL_CALLS.get(event_key(ev), []))
 
 
 @fragment
@@ -591,6 +637,9 @@ def folded_steps(steps: list[dict], verbose: bool, key: str) -> None:
 def render_conversation(state: dict, verbose: bool) -> None:
     """Each instruction as: the request, its steps, the answer. A finished instruction folds its steps into one
     "How I got here" section, so requests and answers stand out; the current one shows its steps as they happen."""
+    MODEL_CALLS.clear()
+    if verbose:
+        MODEL_CALLS.update(model_calls_by_event(state))
     first = state["tasks"][0]["goal"] if state.get("tasks") else state["goal"]
     segments = [[{"kind": "task", "payload": {"goal": first, "files": state.get("first_files", [])}}]]
     for ev in list(state["events"]):                # a copy: a background step may be appending
@@ -618,8 +667,6 @@ if s:
 JOB_NOTES = {
     "sql_query": ("Querying the data lake", f"Large queries can take up to {config.SQL_TIMEOUT_S // 60} minutes. The "
                                             "result appears here when it finishes; you can leave this page open."),
-    "export_query": ("Exporting from the data lake", f"Large exports can take up to {config.SQL_TIMEOUT_S // 60} "
-                                                    "minutes. The file appears here when it finishes."),
     "run_python": ("Running the analysis", ""),
     "read_file": ("Reading your file", ""),
 }
@@ -654,12 +701,13 @@ def show_progress() -> None:
         return
     box = st.empty()
     while True:
-        job["thread"].join(0.5)
-        if not job["thread"].is_alive():
-            break
+        # Drawn before waiting: waiting first left the box blank for half of every refresh, so it flashed.
         secs = int(time.monotonic() - job["t0"])
         box.info(f"⏳ **{job['label']}** · {secs // 60}:{secs % 60:02d} elapsed"
                  + (f"  \n{job['note']}" if job["note"] else ""))
+        job["thread"].join(0.5)
+        if not job["thread"].is_alive():
+            break
         if POLL:
             return                                     # the fragment's timer draws the next update
     box.empty()
