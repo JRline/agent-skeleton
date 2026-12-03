@@ -1,15 +1,12 @@
 """Analysis skills: reusable step lists written in Markdown (extensions/skills/*.md), no code needed.
 
-A skill file has front matter (name, description, when_to_use, toolkits, datasets, references) and three sections.
-`datasets` lists the datasets the skill is written for, from any of the enabled connectors (e.g. a limits
-view): such a skill knows their fields and rules and is only for questions about them; once the skill is
-accepted their documentation is in the agent's prompt. A skill without datasets is general (e.g. any attached file).
-`references` are other sandbox documents the skill relies on (methodology): while the skill is active they are the
-run's CONTEXT (small ones inline, larger ones via search_docs). Sections:
-  ## Steps   numbered steps; they become the run's plan
-  ## Checks  bullet points; added to the reviewer's checklist
-  ## Output  what the final answer should look like
-The planner may pick a skill, or the user can force one. The executor sees the whole skill.
+A skill file has front matter (name, description, when_to_use, datasets, and the older toolkits and references) and
+three sections. `datasets` lists the datasets the skill is written for, from any of the connectors; a skill without
+datasets is general (e.g. any input file). Sections:
+  ## Steps   numbered steps; `kit new --skill` turns them into the script's cells
+  ## Checks  bullet points: what to verify before answering
+  ## Output  what the answer should look like
+`kit init` renders each skill for the host (a Cline workflow, a Claude Code SKILL.md: kit/hosts.py).
 """
 from __future__ import annotations
 

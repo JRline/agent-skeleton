@@ -4,7 +4,7 @@ import unittest
 
 from agent import config, connectors
 
-CORE = ["agent", "app.py", "cli.py", "scripts"]
+CORE = ["agent", "kit", "scripts"]
 
 
 class ExtensionBoundary(unittest.TestCase):

@@ -7,7 +7,6 @@ from agent import config
 from agent import connectors
 from agent.connectors import mock as mock_kind
 from agent.datalake import LakeError, get_lake
-from agent.tools import ToolContext, dispatch
 
 from tests.helpers import STD, TempDirs
 
@@ -25,23 +24,7 @@ class MockLakeServer(TempDirs):
         self.assertEqual(df.iloc[0].tolist(), [245463])
         self.assertFalse(truncated)
 
-    def test_the_sql_tool_works_unchanged(self):
-        self.start()
-        ctx = ToolContext(run_id="r1", run_dir=config.RUNS_DIR / "r1")
-        obs = dispatch("sql_query", {"sql": f"SELECT COUNT(*) AS n FROM usage_limits WHERE {STD} AND scenario = 'ALLOC' "
-                                            "AND resource = 'RWA'", "save_as": "n"}, ctx, "sql_query-1")
-        self.assertTrue(obs["ok"], obs)
-        self.assertTrue((config.work_dir("r1") / "n.csv").exists())
 
-    def test_an_export_over_the_server_row_limit_is_refused_not_cut(self):
-        self.start(max_rows=100)
-        ctx = ToolContext(run_id="r1", run_dir=config.RUNS_DIR / "r1")
-        obs = dispatch("export_query", {"sql": f"SELECT location, amount FROM usage_limits WHERE {STD} AND "
-                                               "scenario = 'USED' AND resource = 'RWA'", "name": "x.csv"},
-                       ctx, "export_query-1")
-        self.assertFalse(obs["ok"])
-        self.assertIn("first 100 rows", obs["error"])
-        self.assertFalse((config.outputs_dir("r1") / "x.csv").exists())
 
     def test_the_server_refuses_writes_whatever_the_client_sends(self):
         """The agent's SQL guard is bypassed here on purpose: the server is the read-only account."""
@@ -69,12 +52,6 @@ class MockLakeServer(TempDirs):
         with mock.patch.dict("os.environ", {"MOCK_LAKE_TOKEN": "synthetic-dev-token"}):
             self.assertIn("usage_limits", mock_kind.list_datasets(conn))
 
-    def test_server_down_gives_a_clear_message(self):
-        connectors.OVERRIDES["sample_lake"] = {"kind": "mock", "url": "http://127.0.0.1:9"}
-        ctx = ToolContext(run_id="r1", run_dir=config.RUNS_DIR / "r1")
-        obs = dispatch("list_datasets", {}, ctx, "list_datasets-1")
-        self.assertFalse(obs["ok"])
-        self.assertIn("python scripts/mock_lake_server.py", obs["error"])
 
     def test_lake_data_is_outside_the_sandbox(self):
         self.assertNotIn(config.SANDBOX_DIR.resolve(), (config.connectors_dir() / "sample_lake" / "data").resolve().parents)

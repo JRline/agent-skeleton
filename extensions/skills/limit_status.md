@@ -1,7 +1,6 @@
 ---
 name: limit_status
 description: Where RWA or leverage usage stands against its limits now, from the usage_limits dataset: usage, limit, headroom and utilisation per key at the latest date, and any key over its limit.
-toolkits: datalake, analysis
 datasets: usage_limits
 when_to_use: The user asks whether anything is over or close to its limit now, or for the latest usage against limits or headroom at some level. Not for breaches over a period or what caused a breach (use limit_breach_analysis), and not for an attached file.
 ---

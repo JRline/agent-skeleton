@@ -10,22 +10,16 @@ class EnvSettings(unittest.TestCase):
     def test_defaults_without_environment(self):
         with mock.patch.dict("os.environ", {}, clear=True):
             s = config.load_settings()
-        self.assertEqual((s.backend, s.max_steps, s.sql_timeout_s, s.model_memory), ("fake", 15, 900, "off"))
+        self.assertEqual((s.sql_timeout_s, s.export_max_rows, s.skills_dir), (900, 5_000_000, None))
 
     def test_environment_variables_override_by_their_documented_names(self):
-        env = {"LLM_BACKEND": "claude", "AGENT_MAX_STEPS": "25", "SQL_TIMEOUT_S": "60", "MODEL_MEMORY": "session",
-               "AGENT_SKILLS": "/tmp/skills", "BASIC_TOOLKITS": "files, analysis"}
+        env = {"SQL_TIMEOUT_S": "60", "EXPORT_MAX_ROWS": "1000", "AGENT_SKILLS": "/tmp/skills"}
         with mock.patch.dict("os.environ", env, clear=True):
             s = config.load_settings()
-        self.assertEqual((s.backend, s.max_steps, s.sql_timeout_s, s.model_memory), ("claude", 25, 60, "session"))
+        self.assertEqual((s.sql_timeout_s, s.export_max_rows), (60, 1000))
         self.assertEqual(s.skills_dir, Path("/tmp/skills"))
-        self.assertEqual(s.basic_toolkits, "files, analysis")
 
     def test_a_bad_value_names_the_variable(self):
-        for env, name in [({"SQL_TIMEOUT_S": "abc"}, "SQL_TIMEOUT_S"), ({"MODEL_MEMORY": "yes"}, "MODEL_MEMORY"),
-                          ({"AGENT_MAX_STEPS": "0"}, "AGENT_MAX_STEPS"), ({"LLM_BACKEND": "gpt"}, "LLM_BACKEND")]:
+        for env, name in [({"SQL_TIMEOUT_S": "abc"}, "SQL_TIMEOUT_S"), ({"EXPORT_MAX_ROWS": "0"}, "EXPORT_MAX_ROWS")]:
             with mock.patch.dict("os.environ", env, clear=True), self.assertRaisesRegex(RuntimeError, name):
                 config.load_settings()
-
-    def test_backends_list_matches_the_allowed_values(self):
-        self.assertEqual(config.BACKENDS, ["fake", "ollama", "claude", "chatgpt", "langchain", "prod"])

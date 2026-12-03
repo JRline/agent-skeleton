@@ -1,7 +1,6 @@
 ---
 name: limit_breach_analysis
 description: Find limit breaches in the usage_limits dataset (RWA or leverage usage above its limit) at any level, and identify the source of each - a usage increase (which component), a limit reduction at a quarterly reset, or for internal-model market risk the 60-day average keeping the figure high after a spike.
-toolkits: datalake, analysis
 datasets: usage_limits
 when_to_use: The user asks which books, products or regions breached (or exceeded) their RWA or leverage limits over a period, when, or what caused a breach. Not for whether anything is over its limit now (use limit_status), not for limit headroom without a breach question, and not for an attached file.
 ---

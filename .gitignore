@@ -6,7 +6,6 @@ __pycache__/
 
 # Local tool settings (per developer)
 .claude/
-.streamlit/secrets.toml
 
 # No data or history in the repository: logs, past runs, evals, user settings
 runs/

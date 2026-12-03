@@ -1,6 +1,6 @@
 """Executed by kit/runner.py in a separate `python -I` process, in an empty folder. Not imported by the kit.
 
-Runs one analysis script cell by cell with restricted builtins and imports (as agent/_pyrunner.py does for
+Runs one analysis script cell by cell with restricted builtins and imports (as the old agent's code runner did for
 run_python), and talks to the runner over its stdin/stdout, one JSON object per line:
   runner -> child: the job          {"code", "cells": [{"title", "line", "code"}], "inputs", "answer_module", ...}
   child -> runner: a query          {"op": "sql", "cell": 1, "sql": "...", "source": null}

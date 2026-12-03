@@ -1,4 +1,4 @@
-"""Data sign-in per connector, held in memory only (docs/design.md §6).
+"""Data sign-in per connector, held in memory only (kit/broker.py signs in).
 
 The user types their user ID and password for a connector into the UI (or the CLI's hidden prompt). They live only
 in this process's memory, keyed by conversation and connector, and reach the connection kind's

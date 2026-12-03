@@ -1,4 +1,5 @@
-"""Read-only SQL access to the datasets of the enabled connectors, for the SQL tools (docs/design.md §6).
+"""Read-only SQL access to the datasets of the enabled connectors, for the kit's run_sql (kit/runner.py,
+kit/broker.py).
 
 Connectors and datasets are extensions (extensions/connectors/<name>/: connector.py, datasets/*.md; loaded by
 agent/connectors). Each query runs on the one connector that holds its datasets, signed in as the user when the

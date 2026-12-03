@@ -1,24 +1,12 @@
-# Pin these to the exact versions available in the production environment
-# before building further (pip freeze there, then copy the lines here).
+# The analysis kit's packages. Pin these to the exact versions available in the production environment
+# (pip freeze there, then copy the lines here). Every package needs approval in the closed environment.
 pydantic>=2.5
-pandas>=2.0
-openpyxl>=3.1
-streamlit>=1.33
-# Agent runtime (versions tested on the Mac, 2026-10-28). They pull in about 20 more packages
-# (langsmith, httpx, orjson, ormsgpack, xxhash, tenacity, PyYAML, aiosqlite, sqlite-vec, ...): all need approval.
-langchain==1.4.7
-langchain-core==1.7.0
-langgraph==1.2.18
-langgraph-checkpoint==4.3.1
-langgraph-checkpoint-sqlite==3.1.2
-# Used directly (2026-10-29). pyarrow (Parquet table cache) and jinja2 (HTML export) come with streamlit, tenacity
-# (model retries) with langchain-core; sqlglot (SQL guard, row limits, formatting) is pure Python with no dependencies.
-pyarrow==26.0.0
-jinja2==3.1.6
-tenacity==9.2.1
+pandas>=2.0                 # brings numpy
+openpyxl>=3.1               # read_input on .xlsx files
+# SQL guard, row limits and required filters (agent/datalake.py); pure Python with no dependencies.
 sqlglot==30.25.0
 # Settings from the environment, typed and checked (agent/config.py); brings python-dotenv and typing-inspection.
 pydantic-settings==2.16.2
-# ODBC lake connections (agent/connectors/odbc.py, the kit's broker). Not installed on the Mac: pin to
-# production's version, and install the lake's ODBC driver there too.
+# ODBC lake connections (agent/connectors/odbc.py, through the kit's broker). Not needed for the synthetic lake:
+# pin to production's version, and install the lake's ODBC driver there too.
 pyodbc>=5.0

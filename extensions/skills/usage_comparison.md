@@ -1,7 +1,6 @@
 ---
 name: usage_comparison
 description: Compare a financial resource (RWA or leverage exposure) between two dates for any slice - division, product, region, risk type - broken down by any hierarchy level, with the drivers of the change. Also for zooming in on an earlier comparison.
-toolkits: datalake, analysis
 datasets: usage_limits
 when_to_use: The user asks how RWA or leverage exposure differs between two dates or periods (day on day, month end, quarter end, year to date), what drove a change for a book, region or risk type, or to drill into a change found earlier in the conversation.
 ---

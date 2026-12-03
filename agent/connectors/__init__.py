@@ -1,4 +1,4 @@
-"""Connectors and their datasets, loaded from extensions/connectors/ (docs/extensions.md, docs/design.md §6).
+"""Connectors and their datasets, loaded from extensions/connectors/ (docs/extensions.md).
 
 A connector is one connection to a data source (a server, a database, the local synthetic lake): a folder with
 `connector.py` (upper-case constants: NAME, KIND, DESCRIPTION, NEEDS_LOGIN, ABOUT (notes every dataset shares) and the

@@ -1,7 +1,6 @@
 ---
 name: file_summary
 description: Summarise an attached file (CSV or Excel workbook) - what it is, how it is laid out (sheets, table blocks, header rows, totals), the logic in its formulas, and its key figures.
-toolkits: files, analysis
 when_to_use: The user asks what an attached file contains, to summarise or explain it, or how it is built. Not for a dataset.
 ---
 ## Steps

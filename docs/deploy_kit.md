@@ -36,8 +36,8 @@ Into a closed environment, package only what git tracks, so that no runs, logs o
     python scripts/setup_local.py                         # trial only: builds the synthetic lake and sample inputs
     python -m unittest discover -s tests -t .
 
-The kit itself needs only part of `requirements.txt`: pandas, numpy, pydantic, pydantic-settings and sqlglot. A real
-lake also needs pyodbc and the lake's ODBC driver. Streamlit and LangChain are not used by the kit. In the closed
+`requirements.txt` lists only the kit's packages: pydantic, pydantic-settings, pandas (with numpy), openpyxl (Excel
+inputs), sqlglot (the SQL guard) and pyodbc (a real lake, together with the lake's ODBC driver). In the closed
 environment, every package needs approval. The tests use the synthetic SQLite lake and need no network.
 
 ## 4. The lake connector (closed environment only)

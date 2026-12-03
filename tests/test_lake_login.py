@@ -2,13 +2,9 @@
 
 from agent import config, connectors, credentials
 from agent.connectors import odbc
-from agent.backends.fake import FakeModel
-from agent.datalake import LakeError, get_lake, needs_login
-from agent.loop import resolve_pending, run_one_step
-from agent.memory import new_state
-from agent.tools import ToolContext, dispatch
+from agent.datalake import LakeError, get_lake
 
-from tests.helpers import OK, STD, TempDirs, final, first_step, tool_call
+from tests.helpers import STD, TempDirs
 
 SECRET = "s3cret-Pa55"
 SQL = f"SELECT COUNT(*) AS n FROM usage_limits WHERE {STD} AND scenario = 'ALLOC' AND resource = 'RWA'"
@@ -21,26 +17,12 @@ class LakeLogin(TempDirs):
         connectors.OVERRIDES["sample_lake"]["needs_login"] = True
         self.addCleanup(credentials.forget, "r1", "r2", credentials.DEFAULT)
 
-    def test_the_users_own_login_reaches_the_lake(self):
-        self.assertEqual(needs_login(), ["sample_lake"])
-        credentials.use("r1", "sample_lake", credentials.Login("analyst", SECRET))
-        self.assertEqual(get_lake("r1", "sample_lake").list_datasets(), ["credit_exposures", "usage_limits"])
-        obs = dispatch("sql_query", {"sql": SQL, "save_as": "n"},
-                       ToolContext(run_id="r1", run_dir=config.RUNS_DIR / "r1"), "sql_query-1")
-        self.assertTrue(obs["ok"], obs)
 
     def test_without_a_login_the_message_says_how_to_sign_in(self):
         with self.assertRaises(LakeError) as cm:
             get_lake("r2", "sample_lake").list_datasets()
         self.assertIn("Data sign-in", str(cm.exception))
 
-    def test_a_wrong_password_is_refused_and_never_echoed(self):
-        credentials.use("r1", "sample_lake", credentials.Login("analyst", "wrong-pass"))
-        obs = dispatch("sql_query", {"sql": SQL, "save_as": "n"},
-                       ToolContext(run_id="r1", run_dir=config.RUNS_DIR / "r1"), "sql_query-1")
-        self.assertFalse(obs["ok"])
-        self.assertIn("Sign-in failed", obs["error"])
-        self.assertNotIn("wrong-pass", obs["error"])
 
     def test_errors_that_echo_the_password_are_masked(self):
         credentials.use("r1", "sample_lake", credentials.Login("analyst", SECRET))
@@ -48,21 +30,6 @@ class LakeLogin(TempDirs):
                          "connect failed: UID=analyst;PWD=***")
         self.assertNotIn(SECRET, repr(credentials.login_for("r1", "sample_lake")))
 
-    def test_the_password_is_never_saved_logged_or_checkpointed(self):
-        state = new_state("How many limit rows are there?", toolkits=["datalake", "analysis"])
-        credentials.use(state["run_id"], "sample_lake", credentials.Login("analyst", SECRET))
-        m = FakeModel({"executor": [tool_call("sql_query", sql=SQL, save_as="n"),
-                                    final("There are rows [ref: sql_query-1].")], "reviewer": [OK]})
-        first_step(state, m)
-        self.assertEqual(state["status"], "awaiting_approval")
-        resolve_pending(state, approved=True)
-        self.assertTrue(state["events"][-1]["payload"]["obs"]["ok"], state["events"][-1])
-        run_one_step(state, m)
-        self.assertEqual(state["status"], "finished")
-        for path in config.RUNS_DIR.rglob("*"):
-            if path.is_file():
-                self.assertNotIn(SECRET.encode(), path.read_bytes(), path)
-        self.assertNotIn(SECRET, str([c["messages"] for c in m.calls]))
 
 
 class OdbcTemplate(TempDirs):

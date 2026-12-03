@@ -1,7 +1,8 @@
 # Design: an analysis kit for any coding agent (branch `agent-kit`)
 
 Status: agreed 2026-11-19 (all recommendations in §10 taken). Being built in stages (§11). Usable for trials
-with Cline and Claude Code since 2026-12-03: the setup guide is `docs/deploy_kit.md`. This branch starts from `langgraph-prototype` at `40c0418`.
+with Cline and Claude Code since 2026-12-03: the setup guide is `docs/deploy_kit.md`. This branch started from
+`langgraph-prototype` at `40c0418` and was cut down to the kit on 2026-12-03 (§9).
 
 ## 1. Situation and goal
 
@@ -189,18 +190,20 @@ allowed in advance, it drops to the diff approvals alone.
 
 ## 9. What happens to the current framework
 
-- **Moves into the core unchanged:**
-  - `agent/connectors`, `datalake.py`, `pysandbox.py`, `_pyrunner.py`, `tablecache.py`, `credentials.py`,
-    `workbook.py`, `export.py`;
-  - the number helpers in `checks.py` and `replay.py`;
-  - `extensions/connectors`, the mock lake, the golden tasks, synthetic data.
-- **Moves into content, reworded:** `extensions/skills/*.md` and the dataset dictionary.
-- **No longer used once a host is the agent:**
-  - the loop, the graph, prompts, backends, the chat model adapter and the effort policy;
-  - the Streamlit chat.
+Done 2026-12-03: this branch now holds only the kit and what it uses.
 
-  They stay untouched on `langgraph-prototype`. A read-only Streamlit **run viewer** (script versions, cell
-  results, answer) could reuse parts of `agent/ui/` later.
+- **Kept in `agent/`** (imported by `kit/`): `connectors/` (sqlite, mock, odbc), `datalake.py` (the read-only SQL
+  guard), `credentials.py`, `skills.py`, `config.py` (trimmed to the data settings) and `pysandbox.py` (trimmed to
+  the static check `check_code`). Also kept: `extensions/connectors`, `extensions/skills`, the mock lake server,
+  the synthetic data scripts and the golden tasks.
+- **Removed from this branch** (they stay on `langgraph-prototype`): the loop and graph, prompts, model backends,
+  the chat model adapter and the effort policy; the Streamlit chat and its UI helpers; the toolkits and planner
+  examples; the code runner `_pyrunner.py` (the kit has `kit/_child.py`), `tablecache.py`, `workbook.py`,
+  `export.py`, `checks.py`, `replay.py`; the eval, smoke and GPT-pack scripts; and their tests and docs.
+- **Bring back from `langgraph-prototype` when a stage needs them:** `tablecache.py` for the query cache (stage 2),
+  the number helpers in `checks.py` and `replay.py` for `kit/evidence.py` (stage 2), and parts of `agent/ui/` for a
+  read-only Streamlit **run viewer** (script versions, cell results, answer).
+- **Moves into content, reworded:** `extensions/skills/*.md` (stage 3).
 
 ## 10. Decisions (agreed 2026-11-19: the recommended option in each)
 
