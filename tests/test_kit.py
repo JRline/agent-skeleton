@@ -468,10 +468,16 @@ class Status(ScriptTestCase):
         connectors.OVERRIDES["sample_lake"] = {"needs_login": True}
         text = api.status()
         self.assertIn("sample_lake [sqlite]: NEEDS THE ANALYST", text)
-        self.assertIn(f"1. Sign in to sample_lake: open your own terminal in this folder and run `{api.COMMAND} broker`",
-                      text)
+        self.assertIn("1. Sign in to sample_lake: done by you in your own terminal", text)
+        steps = text.split("IF THE ANALYST PICKS SIGN-IN", 1)[1]                  # the outside-the-chat steps
+        self.assertIn("**[Workflow 1/5 · Setup] · Needs you, outside this chat**", steps)
+        self.assertIn(f'`cd "{api.runs_dir().parent}"`', steps)
+        self.assertIn(f"2. Run: `{api.COMMAND} broker`", steps)
+        self.assertIn("You should see `Broker ready", steps)
+        self.assertIn("Never paste your password into this chat.", steps)
         self.start()
         text = api.status()
+        self.assertNotIn("IF THE ANALYST PICKS SIGN-IN", text)
         self.assertIn("sample_lake [sqlite]: READY: signed in through the broker", text)
         self.assertNotIn("Sign in to", text)
 
@@ -491,6 +497,23 @@ class Status(ScriptTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalPython(unittest.TestCase):
+    def test_the_launcher_writes_no_bytecode_into_the_kit_folder(self):
+        self.assertIn("sys.dont_write_bytecode = True", hosts.LAUNCHER)
+        self.assertIn('[PYTHON, "-B", __file__', hosts.LAUNCHER)
+
+    def test_status_notes_an_environment_inside_the_kit_folder(self):
+        from unittest import mock
+        from kit import status
+        kit = Path(status.__file__).resolve().parent.parent
+        with mock.patch.object(status.sys, "prefix", str(kit / ".venv")), \
+                mock.patch.object(status.sys, "base_prefix", "/usr"):
+            self.assertTrue(status._venv_in_kit())
+        with mock.patch.object(status.sys, "prefix", str(Path.home() / ".venvs" / "agent-kit")), \
+                mock.patch.object(status.sys, "base_prefix", "/usr"):
+            self.assertFalse(status._venv_in_kit())                               # on the local drive: no note
 
 
 class Markdown(unittest.TestCase):

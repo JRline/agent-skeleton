@@ -21,6 +21,8 @@ analyst's approval, in that order, and the analyst approves only what has passed
 knows where they are:
 - `**[Workflow N/5 · <stage name>]**`, e.g. `**[Workflow 2/5 · Agree the request]**`. The kit's plan and answer
   messages already start with their mark: send them as they are.
+- A step the analyst must do outside this chat adds `· Needs you, outside this chat` to the mark, in the form
+  02-setup gives.
 - `**[Ad hoc · outside the workflow]**` for anything else the analyst asks: a question about the kit, a
   dataset's meaning, a general explanation. Add one line saying that nothing in it is checked or recorded by the
   kit, and offer to turn it into an analysis if it needs data. Never answer a data question ad hoc.

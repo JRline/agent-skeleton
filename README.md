@@ -27,6 +27,36 @@ Then open `~/analysis` in VS Code and ask Cline a question, e.g. "How did RWA by
 and the latest date?". The full setup, approvals, sign-in and troubleshooting are in
 [docs/deploy_kit.md](docs/deploy_kit.md).
 
+## Working with the agent
+
+Open the workspace in VS Code and talk to the agent in plain words. It follows a fixed procedure, and the first
+line of each reply says where you are: `**[Workflow N/5 · stage]**`, or `**[Ad hoc · outside the workflow]**` for
+anything that is not an analysis (nothing in an ad hoc reply is checked or recorded by the kit).
+
+| Step | What you say or do | What the agent does | What you check before you go on |
+|---|---|---|---|
+| 1 Setup | Start a chat: "Check the setup" (or ask your question straight away) | Runs `kit.py status` and tells you which data sources are ready, then offers numbered next steps | Every source you need says READY. If not, follow the steps it gives (below) |
+| 2 Agree the request | Ask in your own words, e.g. "How has RWA moved since the quarter end?", or start a skill (`/usage_comparison.md` in Cline) | Reads the skill and the dataset's description. If the measure, period or slice is missing, asks you with numbered choices | Reply with a number, or say what you mean. It must not guess a period or slice |
+| 3 Script | Approve each edit (shown as a diff) | Writes `runs/<folder>/analysis.py`, one cell per step, and runs `kit.py check` until the checks pass. Then sends you **the plan**: the steps, each query in a `sql` block with a table of its filters, a "Before you approve, check" list and a code | The dates or period, the fiscal year, the slice and the business filters in the filter table. Reply `run <code>` to approve, or say what to change |
+| 4 Run and answer | Reply `run <code>`; approve the `kit.py run ... --plan <code>` command when your tool asks | Runs the checked script, then sends **the answer**: its text and the result tables in markdown, and the script's path | The numbers come only from the answer text and its tables. Open the script to see where each one came from |
+| 5 Next steps | Reply with a number, or ask a follow-up | Offers 2 to 5 numbered options: a drill-down, other dates, another breakdown, how a number was made, a new analysis | A follow-up goes back to step 2 on the same script |
+
+If a run fails, the agent fixes the script, checks it again and sends you the new plan in full before asking to run
+again. After three failed runs on the same problem it stops and offers you options.
+
+**Things you do outside the agent's terminal.** The agent never runs these. When one is needed it says
+`· Needs you, outside this chat`, gives you the exact command, the folder to run it in and what you should see,
+and waits for your reply.
+
+| When | What you do, in your own terminal |
+|---|---|
+| Once per computer | Create the Python environment (on your local drive if you can: faster than a shared drive) and install the packages ([docs/deploy_kit.md](docs/deploy_kit.md) step 3) |
+| Once per workspace, and after a kit update | `python -B -m kit init --host cline <workspace>`, from the kit's folder (step 5) |
+| Each working session, for a source that needs a login | `python kit.py broker` in the workspace; enter your user ID and password there, never in the chat. Leave the window open. Ctrl+C stops it (step 7) |
+| If the sign-in keeps failing with the right password | `python kit.py signin-test` in the same window; send its result to the kit's administrator |
+| To use a file of your own | Put it in the input folder that `kit.py status` shows and tell the agent its name |
+| To re-run a script yourself, without the agent | Uncomment the line in the script's Setup cell and run the script with the Python it names; it asks for your password itself (step 9) |
+
 ## Documentation
 
 | I want to... | Read |

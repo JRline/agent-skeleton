@@ -246,7 +246,7 @@ def _execute(text: str, run_dir: Path, n: int, record: dict) -> None:
            "internal_modules": sorted(pysandbox._INTERNAL_MODULES)}
     child = Path(__file__).with_name("_child.py")
     with tempfile.TemporaryDirectory() as empty:
-        proc = subprocess.Popen([sys.executable, "-I", str(child)], cwd=empty, stdin=subprocess.PIPE,
+        proc = subprocess.Popen([sys.executable, "-I", "-B", str(child)], cwd=empty, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 env={"LANG": "C.UTF-8"})
         try:

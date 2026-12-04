@@ -58,7 +58,12 @@ def report(runs: Path, state: Path, command: str) -> str:
     inputs = sorted(p.name for p in config.inputs_dir().glob("*") if p.is_file()) if config.inputs_dir().is_dir() else []
     recent = recent_analyses(runs)
 
-    lines = ["KIT STATUS", f"Python {sys.version.split()[0]}; analyses in {runs}", "", "Data sources:"]
+    lines = ["KIT STATUS", f"Python {sys.version.split()[0]} at {sys.executable}; analyses in {runs}"]
+    if _venv_in_kit():
+        lines.append(f"Tip (no action needed): the kit's Python environment ({sys.prefix}) is inside the kit's "
+                     "folder. It works there; if that folder is on a shared drive and commands feel slow, an "
+                     "environment on this computer's local drive is faster (docs/deploy_kit.md step 3).")
+    lines += ["", "Data sources:"]
     for name, c in conns.items():
         state_, note = states[name]
         lines.append(f"- {name} [{c.kind}]: {state_.upper()}: {note}. Datasets: {', '.join(sorted(c.datasets)) or 'none'}")
@@ -79,15 +84,42 @@ def report(runs: Path, state: Path, command: str) -> str:
     lines += ["", "NEXT STEPS TO OFFER THE ANALYST (numbered, as written):"]
     lines += [f"{i}. {text}" for i, text in enumerate(options(usable, needs_sign_in, admin, skills, recent, inputs,
                                                                command), 1)]
+    if needs_sign_in:
+        lines += ["", "IF THE ANALYST PICKS SIGN-IN, SEND THEM THIS AS WRITTEN (between the lines), then wait:",
+                  "-" * 40, *sign_in_steps(needs_sign_in, runs.parent, command), "-" * 40]
     return "\n".join(lines)
+
+
+def sign_in_steps(sources: list[str], workspace: Path, command: str) -> list[str]:
+    """The sign-in, as steps the analyst follows outside the chat: the agent never runs the broker or sees the
+    password, so the steps say where to type, what to type, what they should see and what to tell the agent."""
+    return ["**[Workflow 1/5 · Setup] · Needs you, outside this chat**", "",
+            "Do this in **your own terminal**: a new terminal window, or a VS Code terminal you open yourself "
+            "(Terminal > New Terminal), not the one I use.",
+            f"1. Go to this workspace: `cd \"{workspace}\"`",
+            f"2. Run: `{command} broker`",
+            f"3. Enter your user ID and password for {', '.join(sources)} when it asks (the password does not show "
+            "as you type). You should see `Broker ready (sources: ...)`.",
+            "4. Leave that window open while you work, come back here and tell me \"signed in\".",
+            f"If it says the sign-in failed three times, check your user ID and password. If they are right, run "
+            f"`{command} signin-test` in the same window and send its last lines to the kit's administrator.",
+            "Never paste your password into this chat."]
+
+
+def _venv_in_kit() -> bool:
+    """Whether the kit runs from a virtual environment inside the kit's own folder: fine, but slow to start when
+    that folder is on a shared drive, so status mentions a local environment as a faster option."""
+    kit = Path(__file__).resolve().parent.parent
+    prefix = Path(sys.prefix).resolve()
+    return sys.prefix != sys.base_prefix and (prefix == kit or kit in prefix.parents)
 
 
 def options(usable, needs_sign_in, admin, skills, recent, inputs, command) -> list[str]:
     """The menu, most useful first. Only actions the kit supports; setup fixes come before analysis choices."""
     out = []
     if needs_sign_in:
-        out.append(f"Sign in to {', '.join(needs_sign_in)}: open your own terminal in this folder and run "
-                   f"`{command} broker` (I must not run it), then tell me when it says ready.")
+        out.append(f"Sign in to {', '.join(needs_sign_in)}: done by you in your own terminal (I will give you the "
+                   "steps; I must not run it or see your password).")
     if admin:
         out.append("Ask the kit's administrator to fix: " + "; ".join(admin) + ".")
     if usable or inputs:

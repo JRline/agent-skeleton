@@ -14,8 +14,9 @@ correctly. An end-to-end trial in Cline has not been done yet: report anything t
 
 - **VS Code with the Cline extension.** Set its model provider in Cline's settings to the one your organisation
   approves. The kit does not call a model itself.
-- **Python 3.10 or newer**, in its own virtual environment.
-- **The kit's folder**, on the same machine as the workspace. The workspace calls into it.
+- **Python 3.10 or newer**, in a virtual environment, preferably on the analyst's local drive (faster).
+- **The kit's folder**, readable from the analyst's computer: a local folder or a shared drive. The workspace
+  calls into it and the kit writes nothing into it while it runs.
 
 ## 2. Get the kit
 
@@ -30,9 +31,33 @@ Into a closed environment, package only what git tracks, so that no runs, logs o
 
 ## 3. Python, packages and a check
 
-    cd agent-kit
-    python3 -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-    pip install -r requirements.txt
+The kit's folder can stay on a shared drive. Put the Python environment on each analyst's **local drive** if you
+can: it works on a shared drive too, but Python reads thousands of small files from it (pandas, numpy) at every
+start, so each `kit.py` command and each run is noticeably slower there. The kit itself writes nothing into its
+folder while it runs (no `__pycache__`), so many analysts can use one shared copy.
+
+Each analyst, once, in their own terminal (these steps are outside the agent: it never installs anything).
+
+Windows (PowerShell), with the kit at `S:\tools\agent-kit` (use your own path):
+
+    py -3 -m venv "$env:LOCALAPPDATA\agent-kit\.venv"
+    & "$env:LOCALAPPDATA\agent-kit\.venv\Scripts\Activate.ps1"
+    pip install -r S:\tools\agent-kit\requirements.txt
+    cd S:\tools\agent-kit
+    python -B -m kit describe                         # lists the datasets: the kit and its packages work
+
+macOS or Linux, with the kit at `/shared/agent-kit`:
+
+    python3 -m venv ~/.venvs/agent-kit && source ~/.venvs/agent-kit/bin/activate
+    pip install -r /shared/agent-kit/requirements.txt
+    cd /shared/agent-kit && python -B -m kit describe
+
+`-B` keeps Python from writing `__pycache__` into the shared folder. If PowerShell refuses to run `Activate.ps1`,
+call the environment's Python directly instead: `& "$env:LOCALAPPDATA\agent-kit\.venv\Scripts\python.exe" -B -m kit ...`.
+
+The kit's administrator checks a new version on their own copy (not the shared one), which also builds the trial
+data:
+
     python scripts/setup_local.py                         # trial only: builds the synthetic lake and sample inputs
     python -m unittest discover -s tests -t .
 
@@ -50,11 +75,14 @@ environment, every package needs approval. The tests use the synthetic SQLite la
 
 ## 5. Create the analyst's workspace
 
-Create one folder per analyst or per piece of work. Put it outside the kit's folder, and not in a shared or synced
-folder. Run `kit init` with the virtual environment active. The workspace remembers that interpreter, so the agent
-can call plain `python` or `python3`:
+Create one folder per analyst or per piece of work, outside the kit's folder and preferably on the analyst's local
+drive (a shared or synced folder works but is slower). Run `kit init` from the kit's folder with the environment
+from step 3 active.
+The workspace remembers that interpreter, so the agent can call plain `python` or `python3`:
 
-    python -m kit init --host cline ~/analysis
+    python -B -m kit init --host cline ~/analysis                       # Windows: ... "$env:USERPROFILE\analysis"
+
+`kit status` shows the Python the workspace uses, and adds a tip if that environment is inside the kit's folder.
 
 For Cline, it writes:
 

@@ -36,7 +36,8 @@ KIT = {kit!r}
 PYTHON = {python!r}
 
 if Path(sys.executable).resolve() != Path(PYTHON).resolve():    # use the interpreter that has the kit's packages
-    sys.exit(subprocess.run([PYTHON, __file__, *sys.argv[1:]]).returncode)
+    sys.exit(subprocess.run([PYTHON, "-B", __file__, *sys.argv[1:]]).returncode)
+sys.dont_write_bytecode = True     # write nothing (no __pycache__) into the kit's folder, which may be a shared drive
 sys.path.insert(0, KIT)
 from kit import api, cli  # noqa: E402
 
