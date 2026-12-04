@@ -1,4 +1,4 @@
-"""Sample connectors, datasets and their data are extensions: the core never names one (CLAUDE.md constraints)."""
+"""Sample connectors, datasets and their data are extensions: the core never names one (AGENTS.md constraints)."""
 import re
 import unittest
 

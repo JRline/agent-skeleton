@@ -35,7 +35,7 @@ and the latest date?". The full setup, approvals, sign-in and troubleshooting ar
 | Understand the design and the build stages | [docs/agent_kit.md](docs/agent_kit.md) |
 | Add a connector, dataset or skill | [docs/extensions.md](docs/extensions.md) |
 | Write a dataset file | [docs/dataset_entry.md](docs/dataset_entry.md) |
-| Work on the code as a coding agent | [CLAUDE.md](CLAUDE.md) |
+| Work on the code as a coding agent | [AGENTS.md](AGENTS.md) |
 
 All documentation is listed in [docs/README.md](docs/README.md).
 

@@ -59,8 +59,9 @@ rebuilt at the end:
   queries through the guards, and records what each cell produced.
 - The answer is a template whose numbers are **references to script variables**. The model never types a
   number into it.
-- The finished script runs on its own, outside any agent host (`python analysis.py`; it needs only the `kit`
-  package, which then queries directly). It is the deliverable, the audit trail and the replay all at once.
+- The finished script runs on its own, outside any agent host (`python analysis.py` after uncommenting the Setup
+  cell's `sys.path` line, which makes the `kit` package importable; it then queries directly, asking for the
+  password with getpass, with no broker). It is the deliverable, the audit trail and the replay all at once.
 
 ```python
 """RWA by division, FY2025Q3 end vs latest.
@@ -103,12 +104,13 @@ instructions):
 | Module | Does | Reuses from `agent/` |
 |---|---|---|
 | `kit/script.py` | `run_sql`, `read_input`, `answer`. Under `kit run` they talk to the runner; standalone they connect directly (the password is asked once and not stored) | replay `_SETUP`, `run_sql`, `fill` |
-| `kit/runner.py` | `run(script)`: static check; SQL pre-check (`check_select`, required filters); isolated `python -I`; query cache; per-cell record; compact report | `pysandbox`, `datalake`, `tablecache` |
+| `kit/runner.py` | `plan(script)`: the queries and input files a run would use, read without running it. `run(script)`: static check; SQL pre-check (`check_select`, required filters); isolated `python -I`; query cache; per-cell record; compact report | `pysandbox`, `datalake`, `tablecache` |
 | `kit/broker.py` | Started by the person once per session: logins held in memory, read-only connections, the 15-minute query limit | `connectors`, `datalake.Lake`, `credentials` |
 | `kit/evidence.py` | Checks the answer template: lists what each `{…}` bound to; flags untraced literals | number helpers in `checks.py`, `replay.py` |
 | `kit/guard.py` | `guard(command or edit) -> allow / deny + reason`: no `python` on a script outside `kit run`, no reads of `runs/*/results/` or `inputs/` except through the kit, no edits to `kit/` | — |
 | `kit/content.py` | Loads skills, dataset notes and templates from `content/` | `skills.py` (parser extended for the folder layout) |
-| `kit/api.py` | One function per verb: `new`, `run`, `describe`, `grade`, `guard`, `init` | — |
+| `kit/status.py` | `status`: each data source's state (READY, needs the analyst's sign-in, needs the administrator) from settings and local files only, recent analyses, and the numbered next steps the agent offers | `connectors`, `skills` |
+| `kit/api.py` | One function per verb: `status`, `new`, `check` (the checks and a paste-ready plan message with a plan code; records the script's fingerprint), `run` (only a script whose current version passed `check`, with that check's plan code), `describe`, `grade`, `guard`, `init` | — |
 | `kit/cli.py` | `kit <verb>`: argument parsing over `api`, printing plain text | — |
 
 Each run's record sits next to its script:
@@ -125,10 +127,12 @@ produced the run, so eval results can be compared across Cline, Claude Code and 
 ```
 content/
   rules/                 working rules, one topic per file (neutral wording)
-    01-role.md             what the agent is for; synthetic data only in this repo
-    02-script.md           one script per analysis, one cell per step, run with kit run
-    03-evidence.md         no arithmetic in replies; numbers only as {references} in answer()
-    04-feedback.md         a rejection with a reason: make that change in that cell and resend
+    01-role.md             what the agent is for, and the standard procedure (setup, request, script, answer, next steps)
+    02-setup.md            kit status first; what to do for each source state; never start the broker
+    03-script.md           one script per analysis, one cell per step, run with kit run
+    04-evidence.md         no arithmetic in replies; numbers only as {references} in answer()
+    05-feedback.md         a rejection with a reason: make that change in that cell and resend
+    06-next-steps.md       end every reply with numbered options, by stage
   skills/
     usage_comparison/
       SKILL.md             name, description (+ our fields: datasets, source); Steps, Checks, Output
@@ -150,10 +154,10 @@ knows a host's file names.
 
 | | Cline (now) | Claude Code (later) | GitHub Copilot (later) |
 |---|---|---|---|
-| Rules | `.clinerules/*.md` | `CLAUDE.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
+| Rules (all hosts also get `AGENTS.md`, an index of every rule and skill by path) | `.clinerules/*.md` | `kit-rules/*.md`, imported by `CLAUDE.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
 | Skills | `.clinerules/workflows/<skill>.md` (generated from `SKILL.md`) | `.claude/skills/<skill>/` (copied as is) | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
 | Hiding data from the agent | `.clineignore` | permission deny rules for `Read(runs/*/results/**)` and similar | content exclusion settings |
-| Fewer approvals | none possible (all manual) | allow rules for `kit run`, `kit describe` | tool approval settings |
+| Fewer approvals | "Execute safe commands" for the verbs that touch no data | allow rules for `status`, `skills`, `describe`, `check`, `new`; `kit run` always asks | tool approval settings |
 | Guard before an action | rules only, plus your approval | `PreToolUse` hook calling `kit guard` | rules plus approval (hooks where available) |
 | Tools | `kit` CLI in the terminal | `kit` CLI; MCP server over `kit.api` when allowed | the same |
 

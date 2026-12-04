@@ -13,7 +13,9 @@ import getpass
 import json
 import os
 import secrets
+import threading
 import time
+from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
 
@@ -24,11 +26,90 @@ def address_file(state: Path) -> Path:
     return state / "broker.json"
 
 
+TRIES = 3                  # sign-in attempts per source before the broker gives up
+
+
+def login_problem(name: str) -> str | None:
+    """Why the source refuses the current sign-in (masked), or None when it accepts it. One catalogue call, no data:
+    a wrong password is found here, while the analyst is still at the broker's window, not at the first query."""
+    datalake._META.clear()                         # a cached catalogue would hide a password that changed
+    try:
+        lake = datalake.get_lake(None, name)
+        lake.connect().close()                     # opens a real session: an ODBC catalogue list never connects
+        lake.list_datasets()
+        return None
+    except Exception as e:
+        return credentials.scrub(str(e))           # masked while the login is still stored
+
+
+def sign_in(name: str, ask=input, ask_secret=getpass.getpass, tries: int = TRIES) -> bool:
+    """Ask for the user ID and password until the source accepts them (at most `tries` times). A refused login is
+    forgotten at once; True when signed in."""
+    for left in range(tries - 1, -1, -1):
+        user = ask(f"User ID for {name}: ").strip()
+        credentials.use(credentials.DEFAULT, name, credentials.Login(user, ask_secret(f"Password for {user} on {name}: ")))
+        problem = login_problem(name)
+        if problem is None:
+            print(f"Signed in to {name} as {user}.", flush=True)
+            return True
+        credentials.use(credentials.DEFAULT, name, None)
+        print(f"Sign-in to {name} failed: {problem}" + (f" Try again ({left} left)." if left else ""), flush=True)
+    return False
+
+
+def signin_test(names: list[str], ask=input, ask_secret=getpass.getpass, confirm=None) -> list[str]:
+    """For the analyst or an administrator, in their own terminal: find how the driver wants the sign-in. Asks for
+    the user ID and password once per source, then tries the login forms one by one (the connector's own setting
+    first) with a real connection, asking before each further try, since some accounts lock after a few failures.
+    Prints each masked error, and the connector.py lines for the form that works. Returns those lines."""
+    from dataclasses import replace
+    from agent import connectors
+    from agent.connectors import odbc
+    confirm = confirm or (lambda q: ask(q + " [y/N] ").strip().lower() in ("y", "yes"))
+    found = []
+    for name in names:
+        conn = connectors.enabled()[name]
+        user = ask(f"User ID for {name}: ").strip()
+        login = credentials.Login(user, ask_secret(f"Password for {user} on {name}: "))
+        credentials.use(credentials.DEFAULT, name, login)          # so errors that echo the password are masked
+        try:
+            own = ((tuple(conn.settings.get("login_keywords") or ("UID", "PWD")),
+                    str(conn.settings.get("login_quoting") or "plain").lower()),)
+            forms = list(dict.fromkeys(own + tuple(odbc.LOGIN_FORMS))) if conn.kind == "odbc" else [None]
+            for i, form in enumerate(forms):
+                if i and not confirm(f"Try the next form ({form[0][0]}=/{form[0][1]}=, {form[1]})?"):
+                    break
+                trial = conn if form is None else replace(conn, settings={**conn.settings, "login_keywords": form[0],
+                                                                          "login_quoting": form[1]})
+                label = "the connector's settings" if form is None else f"{form[0][0]}=/{form[0][1]}=, {form[1]}"
+                try:
+                    trial.module().connect(trial, login).close()
+                except Exception as e:
+                    print(f"  {label}: refused: {credentials.scrub(str(e))}", flush=True)
+                    continue
+                print(f"  {label}: signed in.", flush=True)
+                if form is not None:
+                    lines = [f"LOGIN_KEYWORDS = {form[0]!r}", f'LOGIN_QUOTING = "{form[1]}"']
+                    print(f"Put these lines in extensions/connectors/{conn.folder.name}/connector.py:\n  "
+                          + "\n  ".join(lines), flush=True)
+                    found += lines
+                break
+            else:
+                print(f"  {name}: no form signed in. The errors above come from the driver: check the account, the "
+                      "server in CONNECTION_STRING, and whether the driver needs another sign-in method.", flush=True)
+        finally:
+            credentials.use(credentials.DEFAULT, name, None)
+    return found
+
+
 def serve(state: Path, runs: Path, ask=input, ask_secret=getpass.getpass, stop=lambda: False) -> None:
     """Sign in, then answer queries until stopped (Ctrl+C). `ask`/`ask_secret`/`stop` are for tests."""
     for name in datalake.needs_login():
-        user = ask(f"User ID for {name}: ").strip()
-        credentials.use(credentials.DEFAULT, name, credentials.Login(user, ask_secret(f"Password for {user} on {name}: ")))
+        if not sign_in(name, ask, ask_secret):
+            print(f"Broker not started: {name} did not accept the sign-in. Check the user ID and password (or that "
+                  "the account is not locked), then start the broker again.", flush=True)
+            return
+    relogin = lambda name: sign_in(name, ask, ask_secret)
     key = secrets.token_bytes(32)
     with Listener(("127.0.0.1", 0), authkey=key) as listener:
         state.mkdir(parents=True, exist_ok=True)
@@ -37,29 +118,59 @@ def serve(state: Path, runs: Path, ask=input, ask_secret=getpass.getpass, stop=l
         path.chmod(0o600)
         print(f"Broker ready (sources: {', '.join(datalake.needs_login()) or 'none need a login'}). "
               "Leave this window open; Ctrl+C to stop.", flush=True)
+        worker = threading.Thread(target=_accept_loop, args=(listener, runs, relogin, stop), daemon=True)
+        worker.start()
         try:
-            while not stop():
-                with listener.accept() as conn:
-                    request = conn.recv()
-                    if request.get("op") == "stop":
-                        conn.send({"ok": True})
-                        break
-                    conn.send(handle(request, runs))
+            while worker.is_alive():           # short waits: Ctrl+C reaches Python even while the worker is blocked
+                worker.join(0.5)                # in accept() (not interruptible on Windows) or in a long lake query
         except KeyboardInterrupt:
-            pass
+            print("Broker stopped. Queries already sent to the lake may keep running there until they end.", flush=True)
         finally:
             path.unlink(missing_ok=True)
 
 
-def handle(request: dict, runs: Path) -> dict:
-    """One query: checked, run on its connector, exported to `path` (which must be a CSV inside runs/)."""
+def _accept_loop(listener, runs: Path, relogin, stop) -> None:
+    """Answer requests one at a time until a stop request (or `stop()` in tests). Runs in a daemon thread, so the
+    process ends on Ctrl+C even while this thread waits; one bad connection never ends the broker."""
+    while not stop():
+        try:
+            with listener.accept() as conn:
+                request = conn.recv()
+                if request.get("op") == "stop":
+                    conn.send({"ok": True})
+                    return
+                if request.get("op") == "ping":                  # kit status: is the broker up?
+                    conn.send({"ok": True})
+                    continue
+                conn.send(handle(request, runs, relogin))
+        except (EOFError, ConnectionError, AuthenticationError) as e:
+            print(f"{time.strftime('%H:%M:%S')} ignored a connection: {type(e).__name__}", flush=True)
+        except OSError:                                           # the listener was closed: the broker is stopping
+            return
+
+
+def handle(request: dict, runs: Path, relogin=None) -> dict:
+    """One query: checked, run on its connector, exported to `path` (which must be a CSV inside runs/). When the
+    source stops accepting the sign-in (a password changed or expired while the broker ran), `relogin` asks the
+    analyst again in the broker's window and the query is tried once more."""
     sql, out = str(request.get("sql", "")), Path(str(request.get("path", ""))).resolve()
     if runs.resolve() not in out.parents or out.suffix != ".csv":
         return {"ok": False, "error": "The broker writes results only into the workspace's runs/ folder."}
     try:
         lake = datalake.lake_for(sql)
         started = time.monotonic()
-        cols, rows = lake.export(sql, out)
+        try:
+            cols, rows = lake.export(sql, out)
+        except Exception:                          # a refused login may surface from the catalogue or the query
+            name = lake.connector.name
+            if not (relogin and lake.connector.needs_login and login_problem(name)):
+                raise
+            print(f"{name} no longer accepts your sign-in: enter it again to continue.", flush=True)
+            if not relogin(name):
+                raise datalake.LakeError(f"{name} refused the sign-in. Ask the analyst to check their user ID and "
+                                         "password in the broker's window.") from None
+            lake = datalake.lake_for(sql)
+            cols, rows = lake.export(sql, out)
         print(f"{time.strftime('%H:%M:%S')} {lake.connector.name}: {rows} rows -> {out.name}", flush=True)
         return {"ok": True, "columns": cols, "rows": rows, "seconds": round(time.monotonic() - started, 2),
                 "source": lake.connector.name}

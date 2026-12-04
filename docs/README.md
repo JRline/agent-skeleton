@@ -23,8 +23,8 @@ Every document for the analysis kit, by who needs it. Start with the first row t
 
 ## For coding agents
 
-[`CLAUDE.md`](../CLAUDE.md) at the project root: the rules any coding assistant must follow when working on the kit,
-recipes for common changes, and the current status.
+[`AGENTS.md`](../AGENTS.md) at the project root: the rules any coding agent must follow when working on the kit,
+recipes for common changes, and the current status. `CLAUDE.md` only points Claude Code to it.
 
 ## Where else documentation lives
 

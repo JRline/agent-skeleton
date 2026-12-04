@@ -1,0 +1,103 @@
+"""`kit status`: is the workspace ready, which data sources can be used now, and what the analyst can do next.
+
+The agent runs it at the start of every conversation (content/rules/02-setup.md). It reads settings and files
+only: no query, no data rows, no password. The checks are deliberately cheap and certain; a connection to a real
+lake is proven by the first query, whose error the run report shows.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+from agent import config, connectors
+from agent.skills import list_skills
+
+from . import broker
+
+READY, ANALYST, ADMIN = "ready", "needs the analyst", "needs the kit's administrator"
+
+
+def source_state(conn, broker_up: bool) -> tuple[str, str]:
+    """(state, what to say) for one connector, from its settings and local files only."""
+    if conn.kind == "odbc" and importlib.util.find_spec("pyodbc") is None:
+        return ADMIN, "the pyodbc package is not installed in the kit's Python"
+    if conn.kind == "sqlite":
+        data = conn.path("data", "data")
+        missing = [d for d in conn.datasets if not (data / f"{d}.csv").is_file()]
+        if missing:
+            return ADMIN, f"no local data for {', '.join(missing)} (run scripts/setup_local.py in the kit)"
+    if conn.needs_login and not broker_up:
+        return ANALYST, "needs your sign-in: the broker is not running"
+    if conn.needs_login:
+        return READY, "signed in through the broker"
+    if conn.kind == "sqlite":
+        return READY, "local data, no sign-in needed"
+    return READY, "no sign-in needed; the connection itself is tested by the first query"
+
+
+def recent_analyses(runs: Path, n: int = 3) -> list[tuple[str, str]]:
+    """The latest analyses (folder name, last status), newest first."""
+    folders = sorted((p for p in runs.glob("*") if (p / "analysis.py").is_file()), reverse=True)[:n] \
+        if runs.is_dir() else []
+    out = []
+    for folder in folders:
+        record = folder / "record.json"
+        status = json.loads(record.read_text()).get("status", "?") if record.is_file() else "not run yet"
+        out.append((folder.name, status))
+    return out
+
+
+def report(runs: Path, state: Path, command: str) -> str:
+    """The status text the agent reads and relays: facts first, then the setup verdict and the options."""
+    conns = connectors.enabled()
+    broker_up = broker.send(state, {"op": "ping"}) is not None
+    states = {name: source_state(c, broker_up) for name, c in conns.items()}
+    skills = list_skills()
+    inputs = sorted(p.name for p in config.inputs_dir().glob("*") if p.is_file()) if config.inputs_dir().is_dir() else []
+    recent = recent_analyses(runs)
+
+    lines = ["KIT STATUS", f"Python {sys.version.split()[0]}; analyses in {runs}", "", "Data sources:"]
+    for name, c in conns.items():
+        state_, note = states[name]
+        lines.append(f"- {name} [{c.kind}]: {state_.upper()}: {note}. Datasets: {', '.join(sorted(c.datasets)) or 'none'}")
+    if not conns:
+        lines.append("- (none)")
+    lines += [f"! {e}" for e in connectors.ERRORS]
+    lines += ["", "Skills: " + (", ".join(s.name for s in skills) or "(none)"),
+              f"Input files ({config.inputs_dir()}): " + (", ".join(inputs) or "(none)"),
+              "Recent analyses: " + ("; ".join(f"{f} ({s})" for f, s in recent) or "(none)")]
+
+    usable = [n for n, (s, _) in states.items() if s == READY]
+    admin = [f"{n}: {note}" for n, (s, note) in states.items() if s == ADMIN] + list(connectors.ERRORS)
+    if not conns:
+        admin.append("no data source is set up (extensions/connectors/, docs/deploy_kit.md step 4)")
+    needs_sign_in = [n for n, (s, _) in states.items() if s == ANALYST]
+    verdict = READY if usable or inputs else (ANALYST if needs_sign_in else ADMIN)
+    lines += ["", f"SETUP: {verdict.upper()}" + (f" (usable now: {', '.join(usable)})" if usable else "")]
+    lines += ["", "NEXT STEPS TO OFFER THE ANALYST (numbered, as written):"]
+    lines += [f"{i}. {text}" for i, text in enumerate(options(usable, needs_sign_in, admin, skills, recent, inputs,
+                                                               command), 1)]
+    return "\n".join(lines)
+
+
+def options(usable, needs_sign_in, admin, skills, recent, inputs, command) -> list[str]:
+    """The menu, most useful first. Only actions the kit supports; setup fixes come before analysis choices."""
+    out = []
+    if needs_sign_in:
+        out.append(f"Sign in to {', '.join(needs_sign_in)}: open your own terminal in this folder and run "
+                   f"`{command} broker` (I must not run it), then tell me when it says ready.")
+    if admin:
+        out.append("Ask the kit's administrator to fix: " + "; ".join(admin) + ".")
+    if usable or inputs:
+        out.append("Ask a question in your own words (I will pick the skill and dataset and confirm the details).")
+        if skills:
+            out.append("Use a skill (a ready-made analysis): " + ", ".join(s.name for s in skills) + ".")
+        if recent:
+            out.append(f"Continue the latest analysis ({recent[0][0]}, {recent[0][1]}): a follow-up, other dates or "
+                       "another breakdown.")
+        if usable:
+            out.append("See what a dataset holds (its columns, required filters and meanings) before asking.")
+    out.append(f"Add an input file: put it in {config.inputs_dir()} and tell me its name.")
+    return out

@@ -3,7 +3,8 @@
 Settings in connector.py: CONNECTION_STRING, the connection string without the sign-in (driver, server, port,
 database; or DSN = "<name>" for a data source defined on the machine), NEEDS_LOGIN = True, and DIALECT, the server's SQL dialect as sqlglot names it (e.g. trino, tsql, oracle,
 postgres; default generic SQL): queries are read and row limits written in it. The user's ID and password come from
-their sign-in (agent/credentials.py, memory only) and are added as UID and PWD; never put them in
+their sign-in (agent/credentials.py, memory only) and are added as UID=...;PWD=... (no braces by default:
+LOGIN_KEYWORDS, LOGIN_QUOTING); never put them in
 the connection string, code, the repository, environment files or logs. The datasets the agent may query are the
 dataset files in the connector's folder.
 
@@ -20,13 +21,32 @@ def _value(text: str) -> str:
     return "{" + text.replace("}", "}}") + "}"
 
 
+LOGIN_FORMS = [(("UID", "PWD"), "plain"), (("UID", "PWD"), "braces"),          # what `kit signin-test` tries, in
+               (("User", "Password"), "plain"), (("User", "Password"), "braces")]  # order: the default first
+
+
 def connection_string(connector, login) -> str:
+    """The connection string with the user's sign-in added. How it is added is the driver's choice, set in
+    connector.py: LOGIN_KEYWORDS (default ("UID", "PWD")) and LOGIN_QUOTING, "plain" (default: UID=user;PWD=pass;
+    many drivers read braces as part of the value, so a correct password would be refused) or
+    "braces" (the ODBC standard's quoting, for drivers that support it: a ; or } in a value cannot break the string).
+    In plain form a value with ; { or } is refused rather than sent, since it would break the string."""
     if missing_connection(connector):
         raise RuntimeError(missing_connection(connector))
     base = _base(connector)
     if login is None:                         # needs_login: no (the DSN signs in by itself)
         return base
-    return f"{base};UID={_value(login.user)};PWD={_value(login.password)}"
+    user_kw, pwd_kw = connector.settings.get("login_keywords") or ("UID", "PWD")
+    quoting = str(connector.settings.get("login_quoting") or "plain").lower()
+    if quoting == "plain":
+        if any(c in v for v in (login.user, login.password) for c in ";{}"):
+            raise RuntimeError(f"Connector {connector.name}: the user ID or password contains ; {{ or }}, which a "
+                               'plain connection string cannot carry. Set LOGIN_QUOTING = "braces" in connector.py if '
+                               "the driver accepts braces; otherwise the password needs changing.")
+        value = lambda v: v
+    else:
+        value = _value
+    return f"{base};{user_kw}={value(login.user)};{pwd_kw}={value(login.password)}"
 
 
 _OLD_ENV = ("LAKE_ODBC", "LAKE_DSN", "DATALAKE")      # where earlier versions read the connection from

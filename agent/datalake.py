@@ -87,27 +87,35 @@ def limit_sql(sql: str, n: int, dialect: str = "") -> str:
 def check_required_filters(sql: str, required: dict[str, list[list[str]]]) -> None:
     """Large datasets marked in their dataset file must be filtered on their key column (e.g. a date), so a query
     cannot scan them in full: a comparison, IN or BETWEEN on the column in a WHERE or JOIN ... ON, or (where the
-    dataset allows it) the column in GROUP BY. The read-only account and the server's own limits remain the real
+    dataset allows it) the column in GROUP BY. Checked per SELECT, so a subquery or WITH part that reads the dataset
+    needs its own filters (one without the partition filter would scan every partition). The read-only account and the server's own limits remain the real
     protection."""
     query = _parse(sql)[0]
-    used = {n.lower() for n in _tables(query)}
-    conditions = [c for node in query.find_all(exp.Where, exp.Join)
-                  for c in ([node.this] if isinstance(node, exp.Where) else [node.args.get("on")]) if c is not None]
-    filtered = {col.name.lower() for cond in conditions for f in cond.find_all(*_FILTERS)
-                for col in f.find_all(exp.Column)}
-    grouped = {col.name.lower() for g in query.find_all(exp.Group) for col in g.find_all(exp.Column)}
-    for dataset, groups in required.items():
-        if dataset.lower() not in used:
-            continue
-        for options in groups:                       # each group: any one of these columns must be filtered
-            cols = [c for c in options if c != "GROUP BY"]
-            if any(c.lower() in filtered for c in cols):
+    ctes = {c.alias_or_name.lower() for c in query.find_all(exp.CTE)}
+    nested = sum(1 for _ in query.find_all(exp.Select)) > 1
+    for select in query.find_all(exp.Select):       # each SELECT on its own: a subquery or WITH part reads the
+        mine = lambda node: node.find_ancestor(exp.Select) is select          # data too, so it needs its own filters
+        used = {".".join(p for p in (t.catalog, t.db, t.name) if p).lower() for t in select.find_all(exp.Table)
+                if mine(t)} - ctes
+        conditions = [c for c in [getattr(select.args.get("where"), "this", None)]
+                      + [j.args.get("on") for j in select.args.get("joins") or []] if c is not None]
+        filtered = {col.name.lower() for cond in conditions for f in cond.find_all(*_FILTERS) if mine(f)
+                    for col in f.find_all(exp.Column) if mine(col)}
+        group = select.args.get("group")
+        grouped = {col.name.lower() for col in (group.find_all(exp.Column) if group else []) if mine(col)}
+        for dataset, groups in required.items():
+            if dataset.lower() not in used:
                 continue
-            if "GROUP BY" in options and any(c.lower() in grouped for c in cols):
-                continue                             # split by it: the values are never added together
-            how = " (or GROUP BY it)" if "GROUP BY" in options else ""
-            raise LakeError(f"{dataset} needs a filter on {' or '.join(cols)}{how} "
-                            f"(e.g. WHERE {cols[0]} = ... or IN (...)), and aggregate in SQL.")
+            for options in groups:                   # each group: any one of these columns must be filtered
+                cols = [c for c in options if c != "GROUP BY"]
+                if any(c.lower() in filtered for c in cols):
+                    continue
+                if "GROUP BY" in options and any(c.lower() in grouped for c in cols):
+                    continue                         # split by it: the values are never added together
+                how = " (or GROUP BY it)" if "GROUP BY" in options else ""
+                where = " in every SELECT that reads it, including subqueries and WITH parts" if nested else ""
+                raise LakeError(f"{dataset} needs a filter on {' or '.join(cols)}{how}{where} "
+                                f"(e.g. WHERE {cols[0]} = ... or IN (...)), and aggregate in SQL.")
 
 
 _META: dict[tuple, tuple[float, object]] = {}      # (source, kind, dataset) -> (time, value): one round trip per TTL

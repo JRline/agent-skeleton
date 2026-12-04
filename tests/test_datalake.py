@@ -61,6 +61,21 @@ class SqlGuard(TempDirs):
         with self.assertRaisesRegex(LakeError, "period"):               # named in SELECT only: not a filter
             check_required_filters("SELECT period, entity FROM capital_components GROUP BY period, entity", req)
 
+    def test_every_select_that_reads_a_dataset_needs_its_own_filters(self):
+        """A subquery or WITH part reads the data too: without its own partition filter it scans every partition,
+        and without the business filters it mixes rows (e.g. the limits' dates into a "latest" lookup)."""
+        from agent.datalake import check_required_filters
+        req = {"big": [["fy"], ["scenario", "GROUP BY"]]}
+        ok = "fy = 'FY2025' AND scenario = 'USED'"
+        check_required_filters(f"SELECT SUM(x) FROM big WHERE {ok} AND d = (SELECT MAX(d) FROM big WHERE {ok})", req)
+        check_required_filters(f"WITH t AS (SELECT d, SUM(x) s FROM big WHERE {ok} GROUP BY d) SELECT MAX(s) FROM t", req)
+        with self.assertRaisesRegex(LakeError, "fy in every SELECT"):
+            check_required_filters(f"SELECT SUM(x) FROM big WHERE {ok} AND d = (SELECT MAX(d) FROM big "
+                                   "WHERE scenario = 'USED')", req)
+        with self.assertRaisesRegex(LakeError, "scenario"):
+            check_required_filters(f"WITH l AS (SELECT MAX(d) m FROM big WHERE fy = 'FY2025') "
+                                   f"SELECT SUM(x) FROM big WHERE {ok} AND d = (SELECT m FROM l)", req)
+
 
 USAGE_RWA = f"scenario = 'USED' AND resource = 'RWA' AND {STD}"
 

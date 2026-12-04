@@ -14,7 +14,7 @@ again in each workspace so the host (Cline, Claude Code) gets the new version.
 ## Scope rule (do not skip)
 When you are asked to add a connector, dataset or skill, **only add files under `extensions/`** and their tests
 (`tests/test_ext_<name>.py`). **Do not change the kit** (`kit/`, `agent/`, `content/`, `scripts/`) **or the docs**
-(`README.md`, `CLAUDE.md`, everything in `docs/`) unless the user specifically agrees. If an extension seems to need
+(`README.md`, `AGENTS.md`, `CLAUDE.md`, everything in `docs/`) unless the user specifically agrees. If an extension seems to need
 a kit change, stop and ask; describe it.
 
 ## Connectors (`extensions/connectors/<name>/connector.py`)
@@ -43,6 +43,13 @@ ABOUT = """Notes every dataset of this connector shares (calendar, units, how da
   the machine), upper case. Without one the connector is not loaded: `python -m kit describe` does not list it, and
   `agent.connectors.ERRORS` holds the reason (what the file must set, and any old environment variable such as
   `LAKE_ODBC` or `LAKE_DSN` that is set but no longer read).
+- The analyst's sign-in is added to the connection string, the only place it goes: by default as
+  `UID=user;PWD=password`, with no braces (many drivers read braces as part of the password and refuse a correct
+  one). A password containing `;`, `{` or `}` is refused in that form, since it would break the string. Drivers
+  differ: set `LOGIN_KEYWORDS = ("User", "Password")` and/or `LOGIN_QUOTING = "braces"` (`UID={user};PWD={password}`,
+  for a driver that supports the ODBC standard's quoting) in `connector.py`. `python kit.py signin-test`, run by the analyst in
+  their own terminal, tries the forms one by one with a real connection, asking before each further try (accounts may
+  lock), and prints the lines to set.
 - An `odbc` connector is opened with `pyodbc.connect(<connection string>)` and nothing else (no readonly,
   autocommit or timeout attributes, which some drivers reject). Reading only is enforced by the SQL guard and the
   read-only account; put driver options, such as a query timeout, in `CONNECTION_STRING` in the driver's own keywords.

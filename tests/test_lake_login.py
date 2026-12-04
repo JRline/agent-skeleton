@@ -32,11 +32,146 @@ class LakeLogin(TempDirs):
 
 
 
+class BrokerSignIn(TempDirs):
+    """The broker tests the login while the analyst is at its window, and asks again instead of failing later."""
+
+    def setUp(self):
+        super().setUp()
+        self.serve_mock(use=True, users={"analyst": SECRET})
+        connectors.OVERRIDES["sample_lake"]["needs_login"] = True
+        self.addCleanup(credentials.forget, credentials.DEFAULT)
+
+    def serve(self, passwords):
+        import contextlib
+        import io
+        from kit import api, broker
+        answers = iter(passwords)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            broker.serve(api.state_dir(), api.runs_dir(), ask=lambda _: "analyst",
+                         ask_secret=lambda _: next(answers), stop=lambda: True)
+        return out.getvalue(), answers
+
+    def test_a_wrong_password_is_asked_again(self):
+        printed, left = self.serve(["wrong", SECRET, "unused"])
+        self.assertIn("Sign-in to sample_lake failed", printed)
+        self.assertIn("Signed in to sample_lake as analyst", printed)
+        self.assertIn("Broker ready", printed)
+        self.assertEqual(next(left), "unused")                       # asked exactly twice
+        self.assertNotIn("wrong", printed)
+
+    def test_three_wrong_passwords_stop_the_broker(self):
+        from kit import api, broker
+        printed, _ = self.serve(["bad1", "bad2", "bad3"])
+        self.assertIn("Broker not started", printed)
+        self.assertNotIn("Broker ready", printed)
+        self.assertFalse(broker.address_file(api.state_dir()).exists())
+        self.assertIsNone(credentials.login_for(None, "sample_lake"))  # a refused login is not kept
+
+    def test_a_rejected_login_while_serving_is_asked_again(self):
+        from kit import api, broker
+        credentials.use(credentials.DEFAULT, "sample_lake", credentials.Login("analyst", "expired"))
+        (api.runs_dir() / "r").mkdir(parents=True)
+        asked = []
+
+        def relogin(name):
+            asked.append(name)
+            credentials.use(credentials.DEFAULT, name, credentials.Login("analyst", SECRET))
+            return True
+        out = broker.handle({"sql": SQL, "path": str(api.runs_dir() / "r" / "q.csv")}, api.runs_dir(), relogin)
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(asked, ["sample_lake"])
+        out = broker.handle({"sql": SQL, "path": str(api.runs_dir() / "r" / "q.csv")}, api.runs_dir(),
+                            lambda name: False)
+        self.assertTrue(out["ok"], out)                                 # signed in now: not asked again
+
+
+class FakeDriver:
+    """A stand-in for pyodbc whose driver reads braces as part of the value (as some do): it accepts the sign-in
+    only when the password arrives exactly as typed, under the keywords it knows."""
+    class Error(Exception):
+        pass
+
+    def __init__(self, keywords=("UID", "PWD")):
+        self.keywords, self.tried = keywords, []
+
+    def drivers(self):
+        return ["Lake ODBC Driver"]
+
+    def connect(self, text):
+        self.tried.append(text)
+        parts = dict(p.split("=", 1) for p in text.split(";") if "=" in p)
+        if parts.get(self.keywords[0]) == "analyst" and parts.get(self.keywords[1]) == SECRET:
+            return type("Conn", (), {"close": lambda self: None})()
+        raise self.Error(f"[28000] Login failed for user. Connection string: {text}")
+
+
+class SignInForms(TempDirs):
+    """Production: a correct password refused because of how the sign-in is written into the connection string."""
+
+    def setUp(self):
+        super().setUp()
+        import sys
+        from unittest import mock
+        from agent.connectors import Connector
+        self.driver = FakeDriver(("User", "Password"))              # wants other keywords, values as typed
+        self.conn = Connector(name="lake", kind="odbc", folder=config.EXTENSIONS_DIR, needs_login=True,
+                              settings={"connection_string": "DRIVER={Lake ODBC Driver};SERVER=s"})
+        for p in (mock.patch.dict(sys.modules, {"pyodbc": self.driver}),
+                  mock.patch.object(connectors, "enabled", lambda: {"lake": self.conn})):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(credentials.forget, credentials.DEFAULT)
+
+    def test_the_login_form_is_set_per_connector(self):
+        login = credentials.Login("analyst", SECRET)
+        self.assertTrue(odbc.connection_string(self.conn, login).endswith(f"UID=analyst;PWD={SECRET}"))
+        self.conn.settings.update(login_keywords=("User", "Password"), login_quoting="braces")
+        self.assertTrue(odbc.connection_string(self.conn, login).endswith("User={analyst};Password={" + SECRET + "}"))
+
+    def test_signin_test_finds_the_form_the_driver_accepts(self):
+        import contextlib
+        import io
+        from kit import broker
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            lines = broker.signin_test(["lake"], ask=lambda _: "analyst", ask_secret=lambda _: SECRET,
+                                       confirm=lambda _: True)
+        self.assertEqual(lines, ["LOGIN_KEYWORDS = ('User', 'Password')", 'LOGIN_QUOTING = "plain"'])
+        self.assertIn("UID=/PWD=, plain: refused", out.getvalue())
+        self.assertNotIn(SECRET, out.getvalue())                       # masked in the driver's echoed error
+        self.assertEqual(len(self.driver.tried), 3)                    # stopped at the first form that worked
+        self.assertIsNone(credentials.login_for(None, "lake"))         # nothing kept after the test
+
+    def test_signin_test_asks_before_each_further_try(self):
+        import contextlib
+        import io
+        from kit import broker
+        with contextlib.redirect_stdout(io.StringIO()):
+            lines = broker.signin_test(["lake"], ask=lambda _: "analyst", ask_secret=lambda _: SECRET,
+                                       confirm=lambda _: False)
+        self.assertEqual((lines, len(self.driver.tried)), ([], 1))     # one try only: accounts may lock
+
+    def test_broker_check_opens_a_real_connection(self):
+        from kit import broker
+        credentials.use(credentials.DEFAULT, "lake", credentials.Login("analyst", SECRET))
+        self.assertIn("Login failed", broker.login_problem("lake"))   # UID/PWD: refused by this driver
+        self.conn.settings["login_keywords"] = ("User", "Password")
+        self.assertIsNone(broker.login_problem("lake"))
+        self.conn.settings["login_quoting"] = "braces"
+        self.assertIn("Login failed", broker.login_problem("lake"))   # braces become part of the password
+
+
 class OdbcTemplate(TempDirs):
     def test_the_connection_string_carries_the_users_login_safely(self):
         from agent.connectors import Connector, odbc
         conn = Connector(name="lake", kind="odbc", folder=config.EXTENSIONS_DIR,
                          settings={"connection_string": "DRIVER={D};SERVER=s"})
+        self.assertEqual(odbc.connection_string(conn, credentials.Login("analyst", "pa55")),
+                         "DRIVER={D};SERVER=s;UID=analyst;PWD=pa55")                # plain: no braces by default
+        with self.assertRaisesRegex(RuntimeError, "cannot carry"):
+            odbc.connection_string(conn, credentials.Login("analyst", "pa;ss"))      # would break the string
+        conn.settings["login_quoting"] = "braces"
         text = odbc.connection_string(conn, credentials.Login("analyst", "pa;ss}x"))
         self.assertEqual(text, "DRIVER={D};SERVER=s;UID={analyst};PWD={pa;ss}}x}")   # ; and } cannot break out
 
@@ -85,12 +220,12 @@ class OdbcTemplate(TempDirs):
                          settings={"connection_string": "DRIVER={D};SERVER=s"})
         with mock.patch.dict(sys.modules, {"pyodbc": fake}):
             odbc.connect(conn, credentials.Login("analyst", "p"))
-        self.assertEqual(calls, [(("DRIVER={D};SERVER=s;UID={analyst};PWD={p}",), {})])
+        self.assertEqual(calls, [(("DRIVER={D};SERVER=s;UID=analyst;PWD=p",), {})])
 
     def test_a_dsn_alone_makes_the_connection_string(self):
         from agent.connectors import Connector
         conn = Connector(name="lake", kind="odbc", folder=config.EXTENSIONS_DIR, settings={"dsn": "LakeDSN"})
-        self.assertEqual(odbc.connection_string(conn, credentials.Login("a", "p")), "DSN=LakeDSN;UID={a};PWD={p}")
+        self.assertEqual(odbc.connection_string(conn, credentials.Login("a", "p")), "DSN=LakeDSN;UID=a;PWD=p")
 
     def test_a_missing_dsn_names_the_driver_and_what_is_installed(self):
         from agent.connectors import Connector, odbc

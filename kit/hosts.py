@@ -7,6 +7,8 @@ updates: they change between versions.
 from __future__ import annotations
 
 import json
+import re
+import textwrap
 import shutil
 import sys
 from pathlib import Path
@@ -17,10 +19,14 @@ from agent.connectors import parse_front_matter
 KIT_ROOT = Path(__file__).resolve().parent.parent
 RULES_DIR = KIT_ROOT / "content" / "rules"
 HOSTS = ("cline", "claude")
+RULE_DIRS = {"cline": (".clinerules", ".clinerules/workflows/{name}.md"),       # where each host's files go
+             "claude": ("kit-rules", ".claude/skills/{name}/SKILL.md")}
+MANIFEST = ".kit/generated.json"   # the files kit init wrote, so the next init can remove stale ones
+LEGACY = [".clinerules/02-script.md", ".clinerules/03-evidence.md", ".clinerules/04-feedback.md"]  # before the manifest
 
 LAUNCHER = '''"""The analysis kit for this workspace (written by kit init; run kit init again rather than editing it).
 
-Usage: python kit.py new | run | describe | skills   (python kit.py -h for details)
+Usage: python kit.py status | skills | describe | new | run   (python kit.py -h for details)
 """
 import subprocess
 import sys
@@ -39,13 +45,16 @@ api.COMMAND = {command!r}
 sys.exit(cli.main())
 '''
 
-# Claude Code: the kit's own verbs need no approval (they are checked and sandboxed); edits to the script still do.
+# Claude Code: the verbs that touch no data run without asking; `kit run` (reads data) and edits to the script ask,
+# as the LangGraph agent asked before each query and code run. Ways round the script are denied outright.
+SAFE_VERBS = ("status", "skills", "describe", "check", "new")
 CLAUDE_SETTINGS = {
     "permissions": {
-        "allow": [f"Bash({py} kit.py {verb}:*)" for py in ("python", "python3")
-                  for verb in ("run", "describe", "skills", "new")],
-        "deny": ["Read(./runs/*/results/**)", "Read(./.kit/**)", "Edit(./kit.py)"]
-                + [f"Bash({py} kit.py broker:*)" for py in ("python", "python3")],
+        "allow": [f"Bash({py} kit.py {verb}:*)" for py in ("python", "python3") for verb in SAFE_VERBS],
+        "deny": ["Read(./runs/*/results/**)", "Read(./.kit/**)", "Edit(./kit.py)", "Edit(./kit-rules/**)",
+                 "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)", "Bash(sqlite3:*)"]
+                + [f"Bash({py} {what}:*)" for py in ("python", "python3")
+                   for what in ("kit.py broker", "kit.py signin-test", "-c", "runs/")],
     }
 }
 
@@ -60,23 +69,74 @@ def init(host: str, folder: str | Path) -> list[str]:
     command = python_command() + " kit.py"
     here = lambda text: text.replace("python kit.py", command)     # the command that works on this machine
     files = {"kit.py": LAUNCHER.format(kit=str(KIT_ROOT), python=sys.executable, command=command)}
-    rules = {p.name: here(p.read_text()) for p in sorted(RULES_DIR.glob("*.md"))}
-    skills = {p.stem: p.read_text() for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")}
+    rules_dir, skill_path = RULE_DIRS[host]
+    rules = {f"{rules_dir}/{p.name}": with_paths(here(p.read_text()), rules_dir)
+             for p in sorted(RULES_DIR.glob("*.md"))}
+    sources = {p.stem: p.read_text() for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")}
+    skills = {skill_path.format(name=name): here(skill_text(text, name, front_matter=host == "claude"))
+              for name, text in sources.items()}
+    files.update(rules)
+    files.update(skills)
+    files["AGENTS.md"] = index(rules, skills, command)
     if host == "cline":
-        files.update({f".clinerules/{name}": text for name, text in rules.items()})
-        files.update({f".clinerules/workflows/{name}.md": here(skill_text(text, name)) for name, text in skills.items()})
         files[".clineignore"] = "runs/*/results/\n.kit/\n"
-    else:
-        files["CLAUDE.md"] = "\n".join(rules.values())
-        files.update({f".claude/skills/{name}/SKILL.md": here(skill_text(text, name, front_matter=True))
-                      for name, text in skills.items()})
+    else:                    # Claude Code loads CLAUDE.md and the files it imports (@path): the index, then each rule
+        files["CLAUDE.md"] = "# Analysis workspace (written by kit init)\n\n" + "\n".join(
+            f"@{rel}" for rel in ["AGENTS.md", *rules]) + "\n"
         files[".claude/settings.json"] = json.dumps(CLAUDE_SETTINGS, indent=2) + "\n"
     (root / "runs").mkdir(parents=True, exist_ok=True)
+    remove_stale(root, set(files))
     for rel, text in files.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+    manifest = root / MANIFEST
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps(sorted(files), indent=1) + "\n")
     return [str(root / rel) for rel in files]
+
+
+def remove_stale(root: Path, keep: set[str]) -> None:
+    """Delete files an earlier `kit init` wrote that this one does not (a renamed rule, a removed skill), so the
+    host never reads an old rule beside the new one. Only files in the manifest: the analyst's own files stay."""
+    manifest = root / MANIFEST
+    old = json.loads(manifest.read_text()) if manifest.is_file() else LEGACY
+    for rel in set(old) - keep:
+        path = (root / rel).resolve()
+        if root in path.parents and path.is_file():
+            path.unlink()
+
+
+def with_paths(text: str, rules_dir: str) -> str:
+    """Rules name each other as "(06-next-steps)"; in a workspace that becomes the file's path, so an agent that
+    has not loaded a rule can open it instead of guessing where it is."""
+    return re.sub(r"\((0\d-[a-z-]+)\)", lambda m: f"(`{rules_dir}/{m.group(1)}.md`)", text)
+
+
+def index(rules: dict[str, str], skills: dict[str, str], command: str) -> str:
+    """The workspace's AGENTS.md: every rule and skill file by its exact path, so no agent has to assume its host
+    loaded a folder. Hosts that read AGENTS.md get it directly; the rules point to it too."""
+    title = lambda text: next((line.lstrip("# ").strip() for line in text.splitlines() if line.startswith("# ")), "")
+    lines = ["# Instructions for the coding agent in this analysis workspace (written by kit init: do not edit)", "",
+             "Before your first action, make sure every rule file below is in your context, in this order. Do not",
+             "assume your tool loaded them from their folder: open any you have not read with your file-reading tool.",
+             "They are the whole procedure; where they disagree with anything else, they win.", "", "## Rules", ""]
+    lines += [f"{i}. `{rel}`: {title(text)}" for i, (rel, text) in enumerate(rules.items(), 1)]
+    lines += ["", "## Skills (ready-made analyses)", "",
+              "Open the skill's file before you write its script; its steps become the script's cells.", ""]
+    lines += [f"- `{rel}`: {_first_sentence(text)}" for rel, text in skills.items()] or ["- (none)"]
+    lines += ["", "## Commands", "",
+              f"`{command} status | skills | describe [<dataset>] | check <script> | new \"<title>\" | run <script>`.",
+              f"Only the analyst runs `{command} broker`, in their own terminal.", ""]
+    return "\n".join(lines)
+
+
+def _first_sentence(skill: str) -> str:
+    """The skill's description line (the one after its `# name` heading), cut to its first sentence."""
+    body = skill.split("\n---\n", 1)[-1] if skill.startswith("---") else skill
+    lines = [line for line in body.splitlines() if line.strip()]
+    text = lines[1] if len(lines) > 1 else ""
+    return textwrap.shorten(re.split(r"(?<=\.)\s", text, maxsplit=1)[0], 140, placeholder=" ...")
 
 
 def python_command() -> str:
@@ -93,7 +153,8 @@ def skill_text(source: str, name: str, front_matter: bool = False) -> str:
     datasets = [d.strip() for d in meta.get("datasets", "").split(",") if d.strip()]
     start = [f"# {name}", "", description, "",
              f'Start with `python kit.py new "<short title>" --skill {name} --request "<the analyst\'s words>"`, '
-             "fill one cell per step below, then `python kit.py run <script>` until it answers."]
+             "fill one cell per step below, `python kit.py check <script>` until it passes, send the analyst the plan "
+             "message it prints, then `python kit.py run <script> --plan <code>` once they reply `run <code>`."]
     if datasets:
         start.append("Before writing SQL, read " + ", ".join(f"`python kit.py describe {d}`" for d in datasets) + ".")
     head = f"---\nname: {name}\ndescription: {json.dumps(description)}\n---\n" if front_matter else ""

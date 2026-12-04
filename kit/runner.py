@@ -23,6 +23,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import sqlglot
+from sqlglot import exp
+
 from agent import config, credentials, datalake, pysandbox
 
 from . import broker
@@ -32,6 +35,7 @@ STATE_DIR = lambda: config.SANDBOX_DIR / ".kit"   # where the broker's address i
 CPU_SECONDS = 120            # the script's own work; time spent waiting for the lake does not count
 MAX_STDOUT = 2000            # printed output kept per cell
 REPORT_ROWS = 10
+STANDALONE = "import sys; sys.path.insert(0, "          # starts the Setup line that lets a person run a script by hand
 _CELL = re.compile(r"^# %%(.*)$", re.MULTILINE)
 _KIT_CALLS = {"run_sql", "read_input", "answer"}
 
@@ -60,7 +64,14 @@ def check_script(text: str) -> list[str]:
     except SyntaxError as e:
         return [f"line {e.lineno}: syntax error: {e.msg}"]
     problems = []
+    lines = text.splitlines()
     for node in tree.body:
+        if STANDALONE in lines[node.lineno - 1]:                  # the Setup line for running the script by hand
+            message = (f"line {node.lineno}: comment out the line for running the script yourself (`# {STANDALONE}"
+                       "...`) again. `kit check` and `kit run` set up the kit themselves.")
+            if message not in problems:
+                problems.append(message)
+            continue
         if isinstance(node, ast.ImportFrom) and node.module == "kit.script" and not node.level:
             bad = [a.name for a in node.names if a.name not in _KIT_CALLS]
             if bad:
@@ -76,9 +87,29 @@ def check_script(text: str) -> list[str]:
     answers = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "answer"]
     if len(answers) > 1:
         problems.append(f"line {answers[1].lineno}: answer() may be called once, at the end of the script.")
+    for call in answers[:1]:
+        problems += _answer_shape(call)
     if answers and any(n.lineno > answers[0].lineno for n in tree.body if not _is_answer(n)):
         problems.append(f"line {answers[0].lineno}: answer() must be the last statement of the script.")
     return problems + check_sql(tree)
+
+
+def _answer_shape(call: ast.Call) -> list[str]:
+    """The template must be a plain string literal with {variable} fields, so the kit fills each number itself and
+    records where it came from. A prepared string (an f-string, .format, a variable) arrives with the numbers already
+    in it and nothing to trace."""
+    how = ('write answer("""... {variable} ...""", tables={...}): a plain string with {fields} naming script '
+           'variables (e.g. {rwa_total:,.0f}, {top.risk_type}, {top.share:.1%}); the kit fills them')
+    template = call.args[0] if call.args else None
+    problems = []
+    if not (isinstance(template, ast.Constant) and isinstance(template.value, str)):
+        kind = "an f-string" if isinstance(template, ast.JoinedStr) else "not a plain string"
+        problems.append(f"line {call.lineno}: the answer template is {kind}, so its numbers cannot be traced: {how}.")
+    extra = [k.arg for k in call.keywords if k.arg != "tables"] + (["a third argument"] if len(call.args) > 2 else [])
+    if extra:
+        problems.append(f"line {call.lineno}: answer() takes only the template and tables=; "
+                        f"not {', '.join(map(str, extra))}: {how}.")
+    return problems
 
 
 def _is_answer(node: ast.stmt) -> bool:
@@ -97,6 +128,88 @@ def check_sql(tree: ast.Module) -> list[str]:
             if problem:
                 problems.append(f"line {node.lineno}: {problem}")
     return problems
+
+
+def plan(text: str) -> list[dict]:
+    """What a run would do, read from the script without running it: each run_sql call (its SQL, or the template
+    for one built at run time, and its source) and each read_input call, with cell and line. This is what the
+    analyst approves before `kit run` touches any data, as the LangGraph agent's approval card showed each query."""
+    tree = ast.parse(text)
+    cells = split_cells(text)
+    cell_of = lambda line: max((i for i, c in enumerate(cells, 1) if c["line"] <= line), default=1)
+    steps = []
+    for node in sorted((n for n in ast.walk(tree) if isinstance(n, ast.Call)), key=lambda n: n.lineno):
+        name = getattr(node.func, "id", "")
+        if name not in ("run_sql", "read_input") or not node.args:
+            continue
+        arg = node.args[0]
+        literal = isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+        step = {"op": name, "cell": cell_of(node.lineno), "title": cells[cell_of(node.lineno) - 1]["title"],
+                "line": node.lineno, "literal": literal,
+                "text": arg.value.strip() if literal else ast.unparse(arg)}
+        if name == "run_sql":
+            given = next((k.value.value for k in node.keywords if k.arg == "source"
+                          and isinstance(k.value, ast.Constant)), None)
+            if not given and len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+                given = node.args[1].value
+            try:
+                step["source"] = datalake.connector_for(arg.value) if literal else given
+            except datalake.LakeError:
+                step["source"] = given
+        steps.append(step)
+    return steps
+
+
+def filters(sql: str) -> list[tuple[str, str]]:
+    """Each condition the query's WHERE clauses join with AND, as (column, condition), outer query first: what the
+    analyst checks before approving (dates, partition, slice, business filters). Empty when the SQL does not parse."""
+    try:
+        tree = sqlglot.parse_one(sql, read="sqlite")
+    except sqlglot.errors.ParseError:
+        return []
+    seen, out = set(), []
+    for where in tree.find_all(exp.Where):
+        parts, todo = [], [where.this]
+        while todo:
+            node = todo.pop(0)
+            if isinstance(node, exp.And):
+                todo[:0] = [node.left, node.right]
+            else:
+                parts.append(node.unnest() if isinstance(node, exp.Paren) else node)
+        for cond in parts:
+            cond = cond.copy()
+            for sub in list(cond.find_all(exp.Select)):          # a subquery's own filters get their own rows
+                sub.replace(exp.var("<subquery>"))
+            cols = list(dict.fromkeys(c.name for c in cond.find_all(exp.Column)))
+            text = cond.sql(dialect="sqlite")
+            if text not in seen:
+                seen.add(text)
+                out.append((", ".join(cols), text))
+    return out
+
+
+def markdown_table(rows: list[list], header: list[str]) -> str:
+    """A GitHub-style table (no extra package): numbers right-aligned with thousands separators, so the analyst
+    reads the result directly in chat panes that render markdown (VS Code, Cline, Claude Code)."""
+    def cell(v):
+        if isinstance(v, bool) or v is None:
+            return "" if v is None else str(v)
+        if isinstance(v, int) or (isinstance(v, float) and v.is_integer() and abs(v) < 1e15):
+            return f"{int(v):,}"
+        if isinstance(v, float):
+            return f"{v:,.4g}" if abs(v) < 1 else f"{v:,.2f}"
+        return str(v).replace("|", "\\|").replace("\n", " ")
+    numeric = [all(isinstance(r[i], (int, float)) and not isinstance(r[i], bool) for r in rows if r[i] is not None)
+               and any(r[i] is not None for r in rows) for i in range(len(header))]
+    lines = ["| " + " | ".join(map(str, header)) + " |",
+             "|" + "|".join("---:" if n else "---" for n in numeric) + "|"]
+    lines += ["| " + " | ".join(cell(v) for v in r) + " |" for r in rows]
+    return "\n".join(lines)
+
+
+def sha(text: str) -> str:
+    """The script's fingerprint: `kit check` records it, `kit run` runs only a script whose check it matches."""
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 # ---------------------------------------------------------------- running it
@@ -202,12 +315,13 @@ def _query(msg: dict, results: Path, n: int, k: int, record: dict) -> dict:
 
 def _keep_tables(answer: dict, results: Path) -> dict:
     """The answer's tables as CSV files beside the results; the record keeps their paths."""
-    saved = {}
+    saved, shown = {}, {}
     for i, (title, text) in enumerate(answer.pop("tables").items(), 1):
         path = results / f"answer_{i}_{_slug(title)}.csv"
         path.write_text(text)
         saved[title] = f"results/{path.name}"
-    answer["tables"] = saved
+        shown[title] = _table_markdown(path, saved[title])
+    answer["tables"], answer["shown"] = saved, shown
     return answer
 
 
@@ -257,10 +371,31 @@ def report(record: dict) -> str:
             lines += ["  printed:"] + ["    " + row for row in cell["stdout"].strip().splitlines()[-REPORT_ROWS:]]
     answer = record.get("answer")
     if answer:
-        lines += ["\nANSWER", answer["text"]]
+        rule = "-" * 40
+        lines += ["\nANSWER: send the analyst the message between the lines below, exactly as written, then the "
+                  "script's path and the next steps.", rule, "**[Workflow 4/5 · Answer]**", "", answer["text"]]
+        for title, path in answer["tables"].items():
+            lines += ["", f"**{title}**", "", answer.get("shown", {}).get(title, f"Full table: `{path}`")]
+        lines.append(rule)
         if answer["bindings"]:
             lines.append("Numbers: " + "; ".join(f"{{{b['field']}}} = {b['value']}" for b in answer["bindings"]))
         lines += [f"Table: {title} -> {path}" for title, path in answer["tables"].items()]
     elif record["status"] == "ran":
         lines.append("\nNo answer yet: end the script with answer(...).")
     return "\n".join(lines)
+
+
+ANSWER_ROWS = 20
+
+
+def _table_markdown(full: Path, path: str) -> str:
+    """An answer table as markdown for the analyst: the first ANSWER_ROWS rows, and where the full table is."""
+    import pandas as pd
+    try:
+        df = pd.read_csv(full)
+    except (OSError, ValueError) as e:
+        return f"(table not readable: {e})"
+    rows = [[None if pd.isna(v) else (v.item() if hasattr(v, "item") else v) for v in r]
+            for r in df.head(ANSWER_ROWS).itertuples(index=False)]
+    note = "" if len(df) <= ANSWER_ROWS else f"\n\nFirst {ANSWER_ROWS} of {len(df):,} rows; full table: `{path}`"
+    return markdown_table(rows, list(df.columns)) + note

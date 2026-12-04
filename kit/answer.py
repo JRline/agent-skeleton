@@ -28,6 +28,22 @@ def field_allowed(field: str) -> bool:
     return bool(parts) and parts[0].isidentifier() and all(_SAFE_PART.fullmatch(p) for p in parts)
 
 
+def _one(field: str, value):
+    """The single value a field must name. A column or table of one element counts as that element; anything larger
+    would print as a block of pandas text (index, dtype) in the analyst's answer, so it is refused."""
+    if getattr(value, "ndim", 0) >= 1:                 # pandas Series/DataFrame or numpy array: no import needed
+        if getattr(value, "size", 0) != 1:
+            raise AnswerError(f"{{{field}}} is a column or table of {getattr(value, 'size', '?')} values, not one "
+                              "value. Name one value, e.g. {table.iloc[0].column} or {totals['EMEA']}, or put the "
+                              "table in tables=.")
+        value = value.squeeze() if hasattr(value, "squeeze") else value
+        value = value.item() if hasattr(value, "item") and getattr(value, "ndim", 0) >= 1 else value
+    if isinstance(value, (list, tuple, dict, set)):
+        raise AnswerError(f"{{{field}}} is a {type(value).__name__}, not one value. Name one of its items, or put "
+                          "the data in a table in tables=.")
+    return value
+
+
 def fill(template: str, namespace: dict) -> tuple[str, list[dict]]:
     """The answer text, and one binding per field: {field, spec, value} (value as text, for the record)."""
     bindings, parts = [], []
@@ -42,7 +58,7 @@ def fill(template: str, namespace: dict) -> tuple[str, list[dict]]:
             raise AnswerError(f"{{{field}!{conversion}}}: conversions are not allowed; use a format spec instead.")
         try:
             value, _ = string.Formatter().get_field(field, (), namespace)
-            text = format(value, spec)
+            text = format(_one(field, value), spec)
         except (KeyError, AttributeError, IndexError) as e:
             raise AnswerError(f"{{{field}}} is not a variable of the script ({type(e).__name__}: {e}).") from None
         except (TypeError, ValueError) as e:
