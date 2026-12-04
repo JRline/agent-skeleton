@@ -53,7 +53,8 @@ CLAUDE_SETTINGS = {
     "permissions": {
         "allow": [f"Bash({py} kit.py {verb}:*)" for py in ("python", "python3") for verb in SAFE_VERBS],
         "deny": ["Read(./runs/*/results/**)", "Read(./.kit/**)", "Edit(./kit.py)", "Edit(./kit-rules/**)",
-                 "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)", "Bash(sqlite3:*)"]
+                 "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)", "Edit(./runs/*/plan.md)",
+                 "Edit(./runs/*/answer.md)", "Bash(sqlite3:*)"]
                 + [f"Bash({py} {what}:*)" for py in ("python", "python3")
                    for what in ("kit.py broker", "kit.py signin-test", "-c", "runs/")],
     }

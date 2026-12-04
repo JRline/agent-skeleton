@@ -155,10 +155,10 @@ setup and offers what you can do. The agent then:
 | 2 | `python kit.py new "<title>" --skill <skill> --request "..."`: creates `runs/<date>-<title>/analysis.py` with one cell per step | the command |
 | 3 | Fills the cells: `run_sql(...)` queries, pandas steps, and an `answer()` template whose numbers are script variables | the edit, shown as a diff |
 | 4 | `python kit.py check runs/<folder>/analysis.py`: checks the code and every query (one SELECT, documented datasets, required filters) without running anything. A problem goes back to the agent, which fixes the cell and checks again; you are not asked | nothing, if "Execute safe commands" is on |
-| 5 | Sends you the check's plan message, in markdown: the steps, each query as SQL with its source and a table of its filters, any input file, a list of what to check, and a plan code. Reply `run <code>` to approve, or say what to change | **your reply: this is the approval of the queries** |
+| 5 | Writes the plan to `runs/<folder>/plan.md` and sends you a short message pointing to it. Open it in the markdown preview (Ctrl+Shift+V; Cmd+Shift+V on a Mac): the steps as a table, each query as SQL with its source and a table of its filters, any input file, a list of what to check, and a plan code. Reply `run <code>` to approve, or say what to change | **your reply: this is the approval of the queries** |
 | 6 | `python kit.py run runs/<folder>/analysis.py --plan <code>`: runs the checked script in an isolated process and prints a report. The kit refuses a script that has not passed its check as it is now, or a code other than that check's | **the command: the approval to read data** |
 | 7 | On an error, fixes the cell named in the report, checks and runs again | each edit and run |
-| 8 | Replies with the ANSWER message from the report, unchanged (the text and its result tables in markdown), then numbered next steps (a drill-down, other dates, another breakdown, how a number was made, a new analysis) | — |
+| 8 | Writes `runs/<folder>/answer.md` (the answer, its result tables, where each number comes from, the queries run) and replies with the ANSWER message from the report, unchanged (the text and a pointer to the file), then numbered next steps (a drill-down, other dates, another breakdown, how a number was made, a new analysis) | — |
 
 Every reply ends with a short numbered list of next steps, the recommended one first: reply with the number to pick
 one. After three failed runs on the same problem the agent stops and offers options instead of retrying.
@@ -195,7 +195,7 @@ refuses it and says so.
 | A source shows NEEDS THE KIT'S ADMINISTRATOR in `kit.py status` | The status line says what is missing (local data, the pyodbc package, a connector that could not be loaded): fix it in the kit's folder (steps 3 and 4). |
 | "source='X' is wrong…" | The agent used the dataset name as the source. The message names the right one, and the agent normally fixes it on the next run. |
 | The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly, `cat` on a data file) | Not normal: reject it with the reason "only through kit.py". Every query belongs in the script, where it is checked and shown to you first. Check that the workspace has the current rules (six files in `.clinerules/`; run `kit init` again if not). |
-| "kit run: … has not passed `kit.py check` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the new plan message, and waits for your `run <code>`. |
+| "kit run: … has not passed `kit.py check` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the message pointing to the new `plan.md`, and waits for your `run <code>`. |
 | "kit run: … needs `--plan <code>`" | The agent tried to run without your reply to the plan. It should send you the plan message; ask it to if it doesn't. |
 | The answer has numbers that are not in the report's ANSWER | Ask the agent to reply with the ANSWER text only (rule `04-evidence.md`). |
 | The kit's folder was moved or renamed | Run `kit init` again from the new location: `kit.py` stores the old path. |

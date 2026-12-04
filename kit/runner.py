@@ -346,8 +346,9 @@ def _slug(text: str) -> str:
 
 # ---------------------------------------------------------------- the report
 
-def report(record: dict) -> str:
-    """What the agent reads after a run: status, each cell, each query, the filled answer."""
+def report(record: dict, answer_file: str | None = None) -> str:
+    """What the agent reads after a run: status, each cell, each query, the filled answer. The analyst's copy of
+    the answer is `answer_file` (answer.md): the chat message gives its text and points there for the tables."""
     lines = [f"Run {record['run']} of {record['script']}: {record['status'].upper()} ({record['seconds']} s)"]
     for p in record.get("problems", []):
         lines.append(f"  ! {p}")
@@ -372,11 +373,12 @@ def report(record: dict) -> str:
     answer = record.get("answer")
     if answer:
         rule = "-" * 40
+        where = f"`{answer_file}`" if answer_file else "answer.md beside the script"
+        tables = f" and {len(answer['tables'])} table{'s' * (len(answer['tables']) != 1)}" if answer["tables"] else ""
         lines += ["\nANSWER: send the analyst the message between the lines below, exactly as written, then the "
-                  "script's path and the next steps.", rule, "**[Workflow 4/5 · Answer]**", "", answer["text"]]
-        for title, path in answer["tables"].items():
-            lines += ["", f"**{title}**", "", answer.get("shown", {}).get(title, f"Full table: `{path}`")]
-        lines.append(rule)
+                  "next steps.", rule, "**[Workflow 4/5 · Answer]**", "", answer["text"], "",
+                  f"The full answer{tables}, with where each number comes from, is in {where}. Open it in VS Code's "
+                  "markdown preview (Ctrl+Shift+V; Cmd+Shift+V on a Mac) to see its tables.", rule]
         if answer["bindings"]:
             lines.append("Numbers: " + "; ".join(f"{{{b['field']}}} = {b['value']}" for b in answer["bindings"]))
         lines += [f"Table: {title} -> {path}" for title, path in answer["tables"].items()]
@@ -388,14 +390,46 @@ def report(record: dict) -> str:
 ANSWER_ROWS = 20
 
 
-def _table_markdown(full: Path, path: str) -> str:
-    """An answer table as markdown for the analyst: the first ANSWER_ROWS rows, and where the full table is."""
+def _table_markdown(full: Path, path: str, limit: int = ANSWER_ROWS) -> str:
+    """An answer table as markdown for the analyst: the first `limit` rows, and where the full table is."""
     import pandas as pd
     try:
         df = pd.read_csv(full)
     except (OSError, ValueError) as e:
         return f"(table not readable: {e})"
     rows = [[None if pd.isna(v) else (v.item() if hasattr(v, "item") else v) for v in r]
-            for r in df.head(ANSWER_ROWS).itertuples(index=False)]
-    note = "" if len(df) <= ANSWER_ROWS else f"\n\nFirst {ANSWER_ROWS} of {len(df):,} rows; full table: `{path}`"
+            for r in df.head(limit).itertuples(index=False)]
+    note = "" if len(df) <= limit else f"\n\nFirst {limit} of {len(df):,} rows; full table: `{path}`"
     return markdown_table(rows, list(df.columns)) + note
+
+
+FILE_ROWS = 200     # answer.md holds more of each table than the chat message would
+
+
+def answer_markdown(record: dict, run_dir: Path, title: str, request: str, script: str) -> str:
+    """answer.md: the analyst's copy of the answer, as a document for a markdown preview. The text, each table,
+    then where every number comes from (its field in the script) and what the run read."""
+    answer = record["answer"]
+    queries = record["queries"]
+    done = [q for q in queries if q["ok"]]
+    read = [f"{len(done)} quer{'y' if len(done) == 1 else 'ies'} on "
+            f"{', '.join(sorted({q.get('source') or '?' for q in done}))} ({sum(q['rows'] for q in done):,} rows)"] \
+        if done else []
+    lines = [f"# Answer: {title}", "", "**[Workflow 4/5 · Answer]**", "",
+             markdown_table([["Request", request or "(not recorded)"], ["Script", f"`{script}`, run {record['run']}"],
+                             ["Run at", record["started"].replace("T", " ")],
+                             ["Read", ", ".join(read) or "no queries"]], ["Item", "Value"]),
+             "", "## Answer", "", answer["text"]]
+    for name, path in answer["tables"].items():
+        lines += ["", f"## {name}", "", _table_markdown(run_dir / path, path, FILE_ROWS)]
+    if answer["bindings"]:
+        lines += ["", "## Where each number comes from", "",
+                  "Each number in the answer is a variable of the script, filled in by the kit, not typed by the agent.",
+                  "", markdown_table([[f"`{b['field']}`", b["value"]] for b in answer["bindings"]], ["Field", "Value"])]
+    if queries:
+        lines += ["", "## Queries run", "", markdown_table(
+            [[q["q"], q.get("source") or "", q.get("rows") if q["ok"] else "refused",
+              f"`{q['path']}`" if q["ok"] else q.get("error", "")] for q in queries],
+            ["#", "Source", "Rows", "Result file"])]
+    lines += ["", f"The SQL of each query is in the script (`{script}`); this file is rewritten at every run.", ""]
+    return "\n".join(lines)

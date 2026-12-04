@@ -45,12 +45,15 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 - **The script is the analysis.** The agent never runs queries or analysis code outside `kit run`. A script uses
   `run_sql(sql, source)`, `read_input(name)`, pandas and numpy, and ends with one `answer()` call.
 - **Approval before data, after the checks** (the LangGraph agent's order): `kit check` runs every check without
-  touching data and prints a paste-ready plan message (steps, each query, each input file) with a plan code; `kit run`
+  touching data and writes the plan to `plan.md` beside the script (steps, each query, each input file, a plan code)
+  with a short chat message pointing to it; `kit run`
   runs only a script whose current text passed `check` (`checked.json`), and only with `--plan <code>`, the code the
   analyst sends back to approve that plan.
 - **Replies are marked and readable.** Every agent reply starts with `**[Workflow N/5 · stage]**` or
-  `**[Ad hoc · outside the workflow]**` (`content/rules/01-role.md`); each approval says what to check. The kit's plan
-  and answer messages are markdown (SQL blocks, filter and result tables) so they read clearly in VS Code chat panes. Verbs that touch no data may run without asking; `kit run` and script edits always
+  `**[Ad hoc · outside the workflow]**` (`content/rules/01-role.md`); each approval says what to check. The plan and the
+  answer are separate markdown files beside the script (`plan.md` from `kit check`, `answer.md` from `kit run`) with
+  tables and SQL blocks, which the analyst opens in VS Code's markdown preview; chat panes and terminals do not
+  all render tables, so the chat messages stay short and point to the files. Verbs that touch no data may run without asking; `kit run` and script edits always
   need the analyst's approval (`kit/hosts.py` `SAFE_VERBS`, `content/rules/01-role.md`).
 - Model-written code runs only through `kit run`: the static check (`pysandbox.check_code` on every cell), the SQL
   pre-check, then an isolated `python -I` child (`kit/_child.py`) with restricted builtins and imports

@@ -13,12 +13,14 @@
    and every query (one SELECT on documented datasets, the required filters) and lists what a run would do.
    - `CHECK FAILED`: fix the cells it names and check again. This is your work, not the analyst's: do not ask
      them to run a script that failed its check, and do not run it.
-   - `CHECK PASSED`: it prints a message for the analyst between two lines of dashes: the steps, each query in a
-     `sql` block and a plan code. Send that message as your whole reply, exactly as written, and stop. Do not
-     shorten it or replace it with the run command: the analyst approves the queries, not the command.
+   - `CHECK PASSED`: it writes the plan to `plan.md` beside the script (the steps, each query in a `sql` block
+     with a table of its filters, a checklist and a plan code) and prints a short message for the analyst
+     between two lines of dashes that points to that file. Send that message as your whole reply, exactly as
+     written, and stop. Do not copy the plan into the chat, shorten the message or replace it with the run
+     command: the analyst reads `plan.md` and approves the queries, not the command. Do not edit `plan.md`.
 4. Run, only after the analyst replies `run <code>`: `python kit.py run runs/<folder>/analysis.py --plan <code>`.
    This is the step that reads data. It refuses without the code of the current check, and it runs only a script
-   that passed its check as it is now: after any edit, check again and send the new message in full, even when
+   that passed its check as it is now: after any edit, check again and send the new message (it points to the rewritten `plan.md`), even when
    only one line changed (the analyst approves the query that will run, not your summary of the fix). The report
    shows each cell, its queries and previews of the tables and values it made. On an error, fix that cell, check
    and run again. Every run is kept in `history/`. After three failed runs on the same problem, stop and offer the

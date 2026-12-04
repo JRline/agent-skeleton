@@ -96,14 +96,23 @@ class CheckBeforeRun(ScriptTestCase):
         self.assertIn("FROM usage_limits", query["text"])
         self.assertEqual((read["op"], read["text"]), ("read_input", "division_map.csv"))
         self.assertIn("CHECK PASSED", out["report"])
-        self.assertIn("```sql\nSELECT as_of_date, division", out["report"])          # paste-ready for the analyst
-        self.assertIn("### Input files\n- division_map.csv", out["report"])
         self.assertIn(f"Reply `run {out['code']}`", out["report"])
         self.assertIn(f"--plan {out['code']}", out["report"])
         self.assertIn("**[Workflow 3/5 · Script: approve the queries]**", out["report"])
-        self.assertIn("| partition_key | partition_key = 'FY2025' |", out["report"])        # what the analyst checks
-        self.assertIn("### Before you approve, check", out["report"])
-        self.assertIn("- The input files are the ones you mean.", out["report"])
+        self.assertIn("/plan.md` (1 query on sample_lake and 1 input file)", out["report"])   # the chat points there
+        self.assertNotIn("```sql", out["report"])
+        doc = (path.parent / "plan.md").read_text()                                # what the analyst reads
+        self.assertEqual(out["file"], str(path.parent.resolve() / "plan.md"))
+        self.assertTrue(doc.startswith("# Plan: RWA by division, FY2025Q3 end vs latest (synthetic data).\n"))
+        self.assertIn(f"| Plan code | `{out['code']}` |", doc)
+        self.assertIn("| 1 | RWA by division on both dates | Query 1 on sample_lake |", doc)  # steps as a table
+        self.assertIn("| 3 | Map | Input file division_map.csv |", doc)
+        self.assertIn("```sql\nSELECT as_of_date, division", doc)
+        self.assertIn("| partition_key | partition_key = 'FY2025' |", doc)                     # what the analyst checks
+        self.assertIn("## Input files\n\n| File | Step |", doc)
+        self.assertIn("## Before you approve, check", doc)
+        self.assertIn("- The input files are the ones you mean.", doc)
+        self.assertIn(f"Reply `run {out['code']}` in the chat", doc)
         self.assertFalse((path.parent / "results").exists())                      # nothing ran
 
     def test_query_built_at_run_time_is_shown_as_its_template(self):
@@ -161,8 +170,16 @@ class RunScript(ScriptTestCase):
         self.assertTrue((path.parent / query["path"]).is_file())
         self.assertIn("RWA rose most in", record["answer"]["text"])
         self.assertIn("**[Workflow 4/5 · Answer]**", out["report"])
-        self.assertRegex(out["report"], r"\| division \|.*\n\|---\|---:")                     # a markdown table
-        self.assertRegex(out["report"], r"\| \d{1,3}(,\d{3})+ \|")                             # thousands separators
+        self.assertIn("/answer.md`. Open it in VS Code's markdown preview", out["report"])    # the chat points there
+        doc = (path.parent / "answer.md").read_text()                              # what the analyst reads
+        self.assertTrue(doc.startswith("# Answer: RWA by division, FY2025Q3 end vs latest (synthetic data).\n"))
+        self.assertIn("RWA rose most in Retail & Commercial Banking, by 1,043.", doc)
+        self.assertIn("## Change by division", doc)
+        self.assertRegex(doc, r"\| division \|.*\n\|---\|---:")                               # a markdown table
+        self.assertRegex(doc, r"\| \d{1,3}(,\d{3})+ \|")                                       # thousands separators
+        self.assertIn("| `top.change` | 1,043 |", doc)                                       # where each number comes from
+        self.assertIn("| 1 | sample_lake | 8 | `results/r001_q1.csv` |", doc)
+        self.assertIn("| Read | 1 query on sample_lake (8 rows) |", doc)
         self.assertEqual([b["field"] for b in record["answer"]["bindings"]], ["top.division", "top.change"])
         table = path.parent / record["answer"]["tables"]["Change by division"]
         self.assertIn("q3_end", table.read_text())
@@ -170,6 +187,15 @@ class RunScript(ScriptTestCase):
         self.assertEqual(saved["run"], 1)
         self.assertIn("ANSWER", out["report"])
         self.assertIn("top.change", out["report"])
+
+    def test_a_run_with_no_answer_leaves_no_old_answer_file(self):
+        path = self.script(GOOD)
+        api.run(str(path), api.check(str(path))["code"])
+        self.assertTrue((path.parent / "answer.md").is_file())
+        path.write_text(GOOD.split("# %% Answer")[0])
+        out = api.run(str(path), api.check(str(path))["code"])
+        self.assertEqual(out["status"], "ran", out["report"])
+        self.assertFalse((path.parent / "answer.md").exists())     # an older run's answer must not pass for this one's
 
     def test_each_run_is_kept(self):
         path = self.script(GOOD)

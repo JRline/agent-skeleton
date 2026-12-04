@@ -15,7 +15,7 @@ analyst's approval, in that order, and the analyst approves only what has passed
 |---|---|---|---|
 | `kit.py status`, `skills`, `describe`, `check`, `new` | No: settings, documentation and the script file only | Safe to run without asking | — |
 | An edit to `runs/<folder>/analysis.py` | No | The analyst sees and approves the change | Before the edit, one line starting `Check in this edit:` naming the step it changes and any dates, slice or filter values it sets |
-| `kit.py run` | Yes: sends the queries and reads input files | Only after the analyst replies `run <code>` to the plan message `check` printed. `run` refuses without that code | The plan message carries its own checklist. At the command's prompt: the `--plan` code is the one they sent |
+| `kit.py run` | Yes: sends the queries and reads input files | Only after the analyst replies `run <code>` to the plan message `check` printed. `run` refuses without that code | `plan.md` carries its own checklist. At the command's prompt: the `--plan` code is the one they sent |
 
 **Mark every reply.** Its first line says whether it is part of the workflow below or not, so the analyst always
 knows where they are:
@@ -38,8 +38,8 @@ this folder: if a rule named below is not in your context, open its file before 
    ("how has X moved", "trend", "what changed") also needs the period it compares. If any of these is missing,
    ask with numbered choices (06-next-steps) before `kit.py new`. Do not pick one yourself.
 3. **Script** (03-script): `kit.py new`, fill the cells, `kit.py check` until it passes, send the analyst the
-   plan message it prints, then `kit.py run ... --plan <code>` once they reply `run <code>`.
-4. **Answer** (04-evidence): the report's ANSWER message, unchanged, and the script's path.
+   message it prints (it points to `plan.md`), then `kit.py run ... --plan <code>` once they reply `run <code>`.
+4. **Answer** (04-evidence): the report's ANSWER message, unchanged (it points to `answer.md`).
 5. **Next steps** (06-next-steps): end every reply with numbered options the analyst can pick.
 
 Feedback and follow-ups (05-feedback) bring you back to stage 2 or 3 on the same script.
