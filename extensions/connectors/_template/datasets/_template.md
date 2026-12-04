@@ -4,6 +4,8 @@ description: One line: what one row is, what it measures, the unit (e.g. daily p
 partition_column: fiscal_year
 required_filters: `fiscal_year`, `scenario` (or GROUP BY)
 default_filters: fiscal_year = 'FY2025' AND scenario = 'ACTUAL'
+dimensions: division > desk > book; region > location
+dictionary: my_dataset_dimensions
 ---
 ### Grain and keys
 - One row per ... (list every key column). Leaf rows only? Subtotal rows? Say which.

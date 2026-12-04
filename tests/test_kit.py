@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -82,12 +83,54 @@ class CheckScript(ScriptTestCase):
         self.assertTrue((path.parent / "history" / "001.py").is_file())
 
 
+class Layout(ScriptTestCase):
+    """kit check holds the script to the layout kit new wrote, so an agent cannot skip it."""
+
+    def problems(self, text, steps=None):
+        return runner.check_layout(text, steps)
+
+    def test_the_written_layout_passes(self):
+        self.assertEqual(self.problems(GOOD), [])
+        self.assertEqual(self.problems(GOOD, 2), [])
+
+    def test_a_script_with_no_cells_is_refused(self):
+        flat = "\n".join(line for line in GOOD.splitlines() if not line.startswith("# %%"))
+        problems = self.problems(flat)
+        self.assertIn('the first cell must be "# %% Setup"', problems[0])
+        self.assertIn("Keep the layout `kit new` wrote", problems[-1])
+
+    def test_each_broken_rule_is_named(self):
+        cases = {
+            GOOD.replace('"""RWA by division, FY2025Q3 end vs latest (synthetic data)."""\n', ""): "docstring",
+            GOOD.replace("# %% Step 2: change by division", "# %% Compare"): '"# %% Step 2: <short title>"',
+            GOOD.replace("# %% Step 2: change by division", "# %% Step 3: change by division"): '"# %% Step 2: ',
+            GOOD.replace("# %% Answer\n", "# %% Answer\nx = 1\n"): "the Answer cell holds only",
+            GOOD.replace("# %% Answer", "# %% Result"): 'the last cell must be "# %% Answer"',
+            GOOD.replace("from kit.script import run_sql, read_input, answer",
+                         "from kit.script import run_sql, read_input, answer\nday = 1"): "the Setup cell holds only",
+            GOOD.replace("# %% Step 2: change by division\n", "# %% Step 2: change by division\n# %% Step 3: empty\n"):
+                "has no code",
+        }
+        for text, words in cases.items():
+            with self.subTest(words):
+                self.assertTrue(any(words in p for p in self.problems(text)), self.problems(text))
+
+    def test_one_cell_per_skill_step(self):
+        self.assertIn("the skill has 3 steps and the script has 2 Step cells", " ".join(self.problems(GOOD, 3)))
+
+    def test_kit_check_refuses_a_broken_layout(self):
+        path = self.script(GOOD.replace("# %% Step 2: change by division", "# %% Compare"))
+        out = api.check(str(path))
+        self.assertFalse(out["ok"])
+        self.assertIn("layout:", out["report"])
+
+
 class CheckBeforeRun(ScriptTestCase):
     """The LangGraph agent's order: checks first (problems go back to the agent), then the analyst approves a run
     whose queries they were shown."""
 
     def test_plan_lists_each_query_and_input(self):
-        text = GOOD.replace('# %% Answer', '# %% Map\nmap_ = read_input("division_map.csv")\n\n# %% Answer')
+        text = GOOD.replace('# %% Answer', '# %% Step 3: map\nmap_ = read_input("division_map.csv")\n\n# %% Answer')
         path = self.script(text)
         out = api.check(str(path))
         self.assertTrue(out["ok"], out["report"])
@@ -99,20 +142,26 @@ class CheckBeforeRun(ScriptTestCase):
         self.assertIn(f"Reply `run {out['code']}`", out["report"])
         self.assertIn(f"--plan {out['code']}", out["report"])
         self.assertIn("**[Workflow 3/5 · Script: approve the queries]**", out["report"])
-        self.assertIn("/plan.md` (1 query on sample_lake and 1 input file)", out["report"])   # the chat points there
-        self.assertNotIn("```sql", out["report"])
-        doc = (path.parent / "plan.md").read_text()                                # what the analyst reads
-        self.assertEqual(out["file"], str(path.parent.resolve() / "plan.md"))
-        self.assertTrue(doc.startswith("# Plan: RWA by division, FY2025Q3 end vs latest (synthetic data).\n"))
-        self.assertIn(f"| Plan code | `{out['code']}` |", doc)
-        self.assertIn("| 1 | RWA by division on both dates | Query 1 on sample_lake |", doc)  # steps as a table
-        self.assertIn("| 3 | Map | Input file division_map.csv |", doc)
-        self.assertIn("```sql\nSELECT as_of_date, division", doc)
-        self.assertIn("| partition_key | partition_key = 'FY2025' |", doc)                     # what the analyst checks
-        self.assertIn("## Input files\n\n| File | Step |", doc)
-        self.assertIn("## Before you approve, check", doc)
-        self.assertIn("- The input files are the ones you mean.", doc)
-        self.assertIn(f"Reply `run {out['code']}` in the chat", doc)
+        self.assertIn("/plan.html` (1 query on sample_lake, 1 input file)", out["report"])  # the chat points there
+        self.assertIn("file://", out["report"])                                    # a link that opens the browser
+        self.assertNotIn("SELECT", out["report"].split("Only when")[0])
+        doc = (path.parent / "plan.html").read_text()                              # what the analyst reads
+        self.assertEqual(out["file"], str(path.parent.resolve() / "plan.html"))
+        self.assertTrue(doc.startswith("<!DOCTYPE html>"))
+        self.assertIn("<h1>Plan: RWA by division, FY2025Q3 end vs latest (synthetic data).</h1>", doc)
+        self.assertIn('<span class="chip">[Workflow 3/5 · Script: approve the queries]</span>', doc)
+        self.assertIn('<h3 class="step-title">Step 1: RWA by division on both dates</h3>', doc)  # each major step
+        self.assertIn("Reads: query 1 on sample_lake", doc)
+        self.assertIn('<h3 class="step-title">Step 3: map</h3>', doc)
+        self.assertIn("Reads: input file division_map.csv", doc)
+        self.assertIn("<details><summary>Query 1 on sample_lake: 9 filters</summary>", doc)  # the query, folded
+        self.assertIn('data-copy="t1"', doc)                                        # its filters, copyable
+        self.assertIn("<pre>SELECT\n  as_of_date,\n  division", doc)                   # laid out to read
+        self.assertIn("<td>partition_key</td><td>partition_key = &#x27;FY2025&#x27;</td>", doc)
+        self.assertIn("<h2>Before you approve, check</h2>", doc)
+        self.assertIn("The input files are the ones you mean.", doc)
+        self.assertIn(f'<span class="code">run {out["code"]}</span>', doc)
+        self.assertNotRegex(doc, r'(src|href)="(https?:)?//')                       # nothing external: opens offline
         self.assertFalse((path.parent / "results").exists())                      # nothing ran
 
     def test_query_built_at_run_time_is_shown_as_its_template(self):
@@ -170,16 +219,22 @@ class RunScript(ScriptTestCase):
         self.assertTrue((path.parent / query["path"]).is_file())
         self.assertIn("RWA rose most in", record["answer"]["text"])
         self.assertIn("**[Workflow 4/5 · Answer]**", out["report"])
-        self.assertIn("/answer.md`. Open it in VS Code's markdown preview", out["report"])    # the chat points there
-        doc = (path.parent / "answer.md").read_text()                              # what the analyst reads
-        self.assertTrue(doc.startswith("# Answer: RWA by division, FY2025Q3 end vs latest (synthetic data).\n"))
-        self.assertIn("RWA rose most in Retail & Commercial Banking, by 1,043.", doc)
-        self.assertIn("## Change by division", doc)
-        self.assertRegex(doc, r"\| division \|.*\n\|---\|---:")                               # a markdown table
-        self.assertRegex(doc, r"\| \d{1,3}(,\d{3})+ \|")                                       # thousands separators
-        self.assertIn("| `top.change` | 1,043 |", doc)                                       # where each number comes from
-        self.assertIn("| 1 | sample_lake | 8 | `results/r001_q1.csv` |", doc)
-        self.assertIn("| Read | 1 query on sample_lake (8 rows) |", doc)
+        self.assertIn("/answer.html`. Open it in your browser", out["report"])        # the chat points there
+        self.assertIn("| q1 | 2 | sample_lake | 8 | results/r001_q1.csv |", out["report"])  # CLI tables, not text
+        self.assertIn("compare (4 x 3):\n\n| division | q3_end | latest | change |\n|---|---:|---:|---:|", out["report"])
+        self.assertIn("| item | value |", out["report"])                                  # a Series, labelled
+        self.assertIn("| {top.change} | 1,043 |", out["report"])
+        doc = (path.parent / "answer.html").read_text()                            # what the analyst reads
+        self.assertIn("<h1>Answer: RWA by division, FY2025Q3 end vs latest (synthetic data).</h1>", doc)
+        self.assertIn('<div class="answer">RWA rose most in Retail &amp; Commercial Banking, by 1,043.</div>', doc)
+        self.assertIn("<h2>Change by division</h2>", doc)
+        self.assertIn('<th>division</th><th class="n">q3_end</th>', doc)
+        self.assertRegex(doc, r'<td class="n" data-v="\d+">\d{1,3}(,\d{3})+</td>')                      # thousands separators
+        self.assertIn('Step 1: RWA by division on both dates</h3><span class="chip status-ok">ok</span>', doc)
+        self.assertIn("<details><summary>Query 1 on sample_lake: 8 rows</summary>", doc)   # folded under its step
+        self.assertIn("<td>top.change</td><td>1,043</td>", doc)                        # where each number comes from
+        self.assertIn("<dt>Read</dt><dd>1 query on sample_lake (8 rows)</dd>", doc)
+        self.assertIn('<td class="n" data-v="1043">1,043</td>', doc)                 # copies as the number
         self.assertEqual([b["field"] for b in record["answer"]["bindings"]], ["top.division", "top.change"])
         table = path.parent / record["answer"]["tables"]["Change by division"]
         self.assertIn("q3_end", table.read_text())
@@ -188,14 +243,64 @@ class RunScript(ScriptTestCase):
         self.assertIn("ANSWER", out["report"])
         self.assertIn("top.change", out["report"])
 
-    def test_a_run_with_no_answer_leaves_no_old_answer_file(self):
+    def test_a_failed_run_leaves_no_old_answer_or_copy(self):
         path = self.script(GOOD)
         api.run(str(path), api.check(str(path))["code"])
-        self.assertTrue((path.parent / "answer.md").is_file())
-        path.write_text(GOOD.split("# %% Answer")[0])
+        self.assertTrue((path.parent / "answer.html").is_file())
+        self.assertTrue((path.parent / "analysis_standalone.py").is_file())
+        path.write_text(GOOD.replace("{top.change:,.0f}", "{no_such_value}"))        # the answer fails as it runs
         out = api.run(str(path), api.check(str(path))["code"])
-        self.assertEqual(out["status"], "ran", out["report"])
-        self.assertFalse((path.parent / "answer.md").exists())     # an older run's answer must not pass for this one's
+        self.assertNotEqual(out["status"], "answered", out["report"])
+        self.assertFalse((path.parent / "answer.html").exists())     # an older run's answer must not pass for this one's
+        self.assertFalse((path.parent / "analysis_standalone.py").exists())
+
+    def test_charts_come_from_page_json_not_the_script(self):
+        path = self.script(GOOD)
+        (path.parent / "page.json").write_text(json.dumps({"charts": [
+            {"table": "Change by division", "kind": "barh", "y": "change", "title": "RWA change by division"},
+            {"table": "Change by division", "x": "division", "y": ["q3_end", "latest"], "title": "Both dates"}]}))
+        out = api.run(str(path), api.check(str(path))["code"])
+        self.assertEqual(out["status"], "answered", out["report"])
+        self.assertNotIn("charts", out["record"]["answer"])                          # nothing about charts in the run
+        self.assertIn("and 2 charts", out["report"])
+        doc = (path.parent / "answer.html").read_text()
+        self.assertEqual(doc.count('<svg class="chart"'), 2)
+        self.assertIn("Retail &amp; Commercial Banking · change: 1,043</title>", doc)  # the exact value on hover
+        self.assertIn("<details><summary>Data: Change by division (4 rows)</summary>", doc)
+        ids = re.findall(r'<table class="data" id="(t\d+)"', doc)
+        self.assertEqual(len(ids), len(set(ids)))                                     # each Copy finds its own table
+        self.assertEqual(sorted(re.findall(r'data-copy="(t\d+)"', doc)), sorted(ids))
+
+    def test_kit_page_redraws_without_running_anything(self):
+        path = self.script(GOOD)
+        api.run(str(path), api.check(str(path))["code"])
+        runs = len(list((path.parent / "history").glob("*.json")))
+        (path.parent / "page.json").write_text('{"charts": [{"table": "Change by division", "kind": "line"}]}')
+        path.write_text(path.read_text() + "\n# edited after the run\n")             # the page uses the run's copy
+        said = api.page(str(path))
+        self.assertIn("1 chart;", said)
+        self.assertEqual(len(list((path.parent / "history").glob("*.json"))), runs)    # no new run
+        doc = (path.parent / "answer.html").read_text()
+        self.assertEqual(doc.count('<svg class="chart"'), 1)
+        self.assertNotIn("edited after the run", doc)
+        (path.parent / "record.json").unlink()
+        with self.assertRaisesRegex(ValueError, "no run yet"):
+            api.page(str(path))
+
+    def test_a_bad_chart_is_left_out_and_says_how_to_write_it(self):
+        for spec, words in [("[1]", "one key, charts"), ("{bad", "not valid JSON"),
+                            ('{"charts": [{"table": "Nope"}]}', "no answer table 'Nope'"),
+                            ('{"charts": [{"table": "Change by division", "kind": "pie"}]}', "kind 'pie'"),
+                            ('{"charts": [{"table": "Change by division", "y": "nope"}]}', "nope"),
+                            ('{"charts": [{"table": "Change by division", "y": "division"}]}', "numbers")]:
+            with self.subTest(words):
+                path = self.script(GOOD)
+                (path.parent / "page.json").write_text(spec)
+                out = api.run(str(path), api.check(str(path))["code"])
+                self.assertEqual(out["status"], "answered", out["report"])              # the answer still stands
+                self.assertIn("Charts not drawn", out["report"])
+                self.assertIn(words, out["report"])
+                self.assertNotIn('<svg class="chart"', (path.parent / "answer.html").read_text())
 
     def test_each_run_is_kept(self):
         path = self.script(GOOD)
@@ -280,24 +385,59 @@ class Standalone(TempDirs):
         self.assertEqual(set(df.columns), {"as_of_date", "division", "rwa"})
         self.assertEqual(len(script.read_input("book_mapping.csv").columns), 4)
 
-    def test_a_script_runs_by_hand_with_its_setup_line_uncommented(self):
-        """The commented Setup line is the one change a person makes to re-run a script without the agent or the
-        broker; kit check names it if it is left uncommented."""
+    def test_the_copy_runs_without_the_kit(self):
+        """analysis_standalone.py is for anyone: run in an empty folder, isolated (-I: no kit, no agent on the
+        path), it gives the same answer as the kit's run."""
+        import shutil
         import subprocess
         import sys
-        path = Path(api.new("By hand")["script"])
-        head = path.read_text().split("# %% Step 1")[0]
-        line = next(row for row in head.splitlines() if runner.STANDALONE in row)
-        self.assertTrue(line.startswith("# "))                                    # commented out by default
-        self.assertEqual(runner.check_script(head + GOOD.split("# %% Setup\n", 1)[1].split("\n", 1)[1]), [])
-        path.write_text(head.replace(line, line[2:]) + "# %% Step 1" + GOOD.split("# %% Step 1", 1)[1])
-        problems = runner.check_script(path.read_text())
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("comment out the line for running the script yourself", problems[0])
-        out = subprocess.run([sys.executable, str(path)], capture_output=True, text=True, cwd=path.parent,
-                             stdin=subprocess.DEVNULL, timeout=120)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("RWA rose most in", out.stdout)
+        path = Path(api.new("By hand", request="RWA change by division")["script"])
+        charted = GOOD
+        path.write_text(path.read_text().split("# %% Step 1")[0] + "# %% Step 1" + charted.split("# %% Step 1", 1)[1])
+        out = api.run(str(path), api.check(str(path))["code"])
+        self.assertEqual(out["status"], "answered", out["report"])
+        copy = (path.parent / "analysis_standalone.py").read_text()
+        self.assertNotIn("from kit", copy)
+        self.assertNotIn("from agent", copy)
+        self.assertIn("getpass.getpass(", copy)
+        self.assertNotIn(str(Path(self._tmp)), copy.split("SOURCES = ")[0] + copy.split("DATASETS = ")[1])   # no local paths
+        self.assertTrue(copy.startswith('"""By hand\nRequest: RWA change by division\n'))
+        self.assertIn("# %% Step 2: change by division", copy)                     # the analysis cells, unchanged
+        elsewhere = Path(self._tmp) / "someone_else"
+        elsewhere.mkdir()
+        shutil.copy(path.parent / "analysis_standalone.py", elsewhere)
+        ran = subprocess.run([sys.executable, "-I", "analysis_standalone.py"], capture_output=True, text=True,
+                             cwd=elsewhere, stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn(out["record"]["answer"]["text"], ran.stdout)
+
+    def test_the_copy_signs_in_with_getpass_and_keeps_no_password(self):
+        from kit import standalone
+        copy = standalone.SETUP.format(sources="{}", datasets="{}")
+        self.assertIn('input(f"User ID for {name}: ")', copy)
+        self.assertIn("getpass.getpass(", copy)
+        self.assertIn('replace(password, "***")', copy)                           # a driver error never shows it
+        import sqlite3
+        import sys
+        import types
+        seen = []
+        fake = types.SimpleNamespace(Error=Exception, connect=lambda text: seen.append(text) or sqlite3.connect(":memory:"))
+        space = {"__file__": str(Path(self._tmp) / "copy.py")}
+        sys.modules["pyodbc"] = fake
+        try:
+            exec(compile(copy, "copy.py", "exec"), space)
+            space["getpass"].getpass = lambda prompt: "s3cret"
+            import builtins
+            saved, builtins.input = builtins.input, lambda prompt: "u1"
+            try:
+                space["_connect"]("lake", {"kind": "odbc", "needs_login": True, "connection": "DSN=lake",
+                                           "quoting": "plain", "login_keywords": ["UID", "PWD"]})
+            finally:
+                builtins.input = saved
+        finally:
+            del sys.modules["pyodbc"]
+        self.assertEqual(seen, ["DSN=lake;UID=u1;PWD=s3cret"])                   # asked, used, never written
+
 
 
 class Hosts(TempDirs):
@@ -355,7 +495,8 @@ class Hosts(TempDirs):
                 listed = re.findall(r"`([^`]+\.md)`", index)
                 rules_dir = hosts.RULE_DIRS[host][0]
                 rules = sorted(p for p in written if p.startswith(rules_dir + "/0"))
-                self.assertEqual(len(rules), len(list(hosts.RULES_DIR.glob("*.md"))))
+                extra = (hosts.HOST_RULES / f"{host}.md").is_file()
+                self.assertEqual(len(rules), len(list(hosts.RULES_DIR.glob("*.md"))) + extra)
                 for rel in rules + [p for p in written if "workflows/" in p or "SKILL.md" in p]:
                     self.assertIn(rel, listed)
                 for rel in listed:
@@ -396,9 +537,403 @@ class Hosts(TempDirs):
 
     def test_init_refuses_kit_folder_and_unknown_host(self):
         with self.assertRaises(ValueError):
-            hosts.init("claude", hosts.KIT_ROOT / "workspace")
+            hosts.init("claude", hosts.KIT_ROOT)          # would overwrite the kit's own AGENTS.md
         with self.assertRaises(ValueError):
             hosts.init("notepad", "/tmp/x")
+
+
+class BuiltQueries(ScriptTestCase):
+    """A query built at run time from an earlier result (an f-string) is read as a template: its filters are on the
+    plan and it is checked before the analyst approves, with its `{values}` standing for what the run fills in."""
+
+    def script_with(self, second: str) -> Path:
+        return self.script(GOOD.replace("# %% Step 2: change by division", f"""top = both.sort_values("rwa").iloc[-1]["division"]
+detail = run_sql(f\"\"\"{second}\"\"\", source="sample_lake")
+
+# %% Step 2: change by division"""))
+
+    def test_plan_lists_the_filters_of_a_built_query(self):
+        path = self.script_with(f"SELECT product, SUM(amount) AS rwa FROM usage_limits WHERE {FILTERS} "
+                                "AND as_of_date = '2026-03-26' AND division = '{top}' GROUP BY product")
+        out = api.check(str(path))
+        self.assertTrue(out["ok"], out["report"])
+        built = [s for s in out["plan"] if s.get("template")]
+        self.assertEqual(len(built), 1)
+        self.assertIn("division = '{top}'", built[0]["template"])
+        doc = (path.parent / "plan.html").read_text()
+        self.assertIn("Query 2 on sample_lake: 10 filters", doc)
+        self.assertIn("division = &#x27;{top}&#x27;", doc)
+
+    def test_a_built_query_is_checked_before_the_run(self):
+        for where, word in [("as_of_date = '{d}'", "partition_key"),                       # required filter missing
+                            (f"{FILTERS} AND division = 'Markets' AND product = '{{p}}'", "Markets"),  # made-up value
+                            (f"{FILTERS} AND product LIKE '%{{p}}%'", "LIKE")]:
+            with self.subTest(word=word):
+                out = api.check(str(self.script_with(f"SELECT SUM(amount) AS rwa FROM usage_limits WHERE {where}")))
+                self.assertFalse(out["ok"])
+                self.assertIn(word, out["report"])
+
+
+class BrokenLaterQuery(BuiltQueries):
+    """A later step's query that the lake rejects: the report says it failed (not refused), shows the SQL as built
+    with its values, lists the cells that did not run and says what to do."""
+
+    def test_report_of_a_later_query_the_lake_rejects(self):
+        path = self.script_with(f"SELECT product, SUM(amountx) AS rwa FROM usage_limits WHERE {FILTERS} "
+                                "AND as_of_date = '2026-03-26' AND division = '{top}' GROUP BY product")
+        out = api.check(str(path))
+        self.assertTrue(out["ok"], out["report"])
+        report = api.run(str(path), out["code"])["report"]
+        self.assertIn("failed: Query failed", report)
+        self.assertNotIn("refused:", report)
+        self.assertIn("| Answer | ", report.split("Queries:")[0])
+        self.assertIn("not run", report)
+        self.assertIn("(the lake ran and rejected):", report)
+        self.assertIn("  AND division = 'Corporate & Investment Banking'\n", report)   # filled in, one per line
+        self.assertIn("FAILED at [2] Step 1", report)
+        self.assertIn("The query that ran before it replays from its saved result", report)
+
+    def test_sql_is_laid_out_for_reading_only(self):
+        self.assertEqual(runner.pretty("select a from t where x = 1 and y = 2"),
+                         "SELECT\n  a\nFROM t\nWHERE\n  x = 1 AND y = 2")
+        self.assertEqual(runner.pretty("not sql ((("), "not sql (((")
+
+
+class Names(ScriptTestCase):
+    """`kit find`: the analyst's words against the glossaries and the documentation (no data read)."""
+
+    def verdicts(self, *terms):
+        from kit import names
+        return {r["term"]: (r["verdict"], [h["name"] for h in r["hits"]]) for r in names.find(list(terms),
+                                                                                             api.runs_dir().parent)}
+
+    def test_documented_names_are_used_and_blurry_ones_asked(self):
+        from kit import names
+        real = names.glossaries
+        names.glossaries = lambda workspace: []                    # the documentation alone
+        try:
+            found = self.verdicts("Tokyo", "market risk", "FIRB", "Markets", "CIB", "Singapur", "Germany")
+        finally:
+            names.glossaries = real
+        self.assertEqual(found["Tokyo"], ("USE", ["Tokyo"]))
+        self.assertEqual(found["market risk"][0], "USE")
+        self.assertEqual(found["FIRB"][0], "USE")                    # F-IRB, written without its hyphen
+        self.assertEqual(found["Markets"][0], "ASK")                 # a division or a risk type: the analyst says
+        self.assertIn("Global Markets", found["Markets"][1])
+        self.assertIn("Market risk", found["Markets"][1])
+        self.assertEqual(found["CIB"], ("ASK", ["Corporate & Investment Banking"]))   # initials: confirm first
+        self.assertEqual(found["Singapur"], ("ASK", ["Singapore"]))   # close spelling: confirm first
+        self.assertEqual(found["Germany"], ("NOT FOUND", []))         # not in the data: never a filter
+
+    def test_glossaries_settle_the_analysts_own_words(self):
+        found = self.verdicts("Markets", "Europe", "flash")             # the sample lake's glossary
+        self.assertEqual(found["Markets"], ("USE", ["division = Global Markets"]))
+        self.assertEqual(found["Europe"], ("USE", ["region_area = EMEA"]))
+        (api.runs_dir().parent / "glossary.md").write_text("# Mine\n\n- the bank book: division = Treasury & ALM\n")
+        self.assertEqual(self.verdicts("The Bank Book")["The Bank Book"], ("USE", ["division = Treasury & ALM"]))
+
+    def test_the_report_says_what_to_do(self):
+        said = api.find(["Germany", "HK"])                            # HK: initials of Hong Kong, in no glossary
+        self.assertIn("### Germany: NOT FOUND", said)
+        self.assertIn("Never put it in a filter", said)
+        self.assertIn("confirm with the analyst", said)
+        self.assertIn("glossary.md", said)
+        self.assertIn("find", hosts.SAFE_VERBS)
+
+    def test_runs_and_state_stay_out_of_git(self):
+        """Folders the kit makes carry their own `.gitignore` (`*`), so no repository takes up analyses or state;
+        a workspace inside the kit's project is ignored whole."""
+        import shutil, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            hosts.init("cline", root)
+            for folder in ("runs", ".kit"):
+                self.assertEqual((root / folder / ".gitignore").read_text().splitlines()[-1], "*")
+            self.assertFalse((root / ".gitignore").exists())    # the analyst's own project files stay trackable
+            if shutil.which("git"):
+                subprocess.run(["git", "init", "-q", str(root)], check=True)
+                (root / "runs" / "x").mkdir()
+                (root / "runs" / "x" / "analysis.py").write_text("x = 1\n")
+                out = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-uall"],
+                                     capture_output=True, text=True).stdout
+                self.assertNotIn("runs/", out)
+                self.assertNotIn(".kit/", out)
+                self.assertIn("kit.py", out)
+        inside = hosts.KIT_ROOT / "_test_workspace"
+        try:
+            hosts.init("cline", inside)
+            self.assertEqual((inside / ".gitignore").read_text().splitlines()[-1], "*")
+        finally:
+            shutil.rmtree(inside, ignore_errors=True)
+
+    def test_new_keeps_runs_out_of_git(self):
+        out = api.new("Ignored")
+        self.assertTrue((Path(out["folder"]).parent / ".gitignore").is_file())
+
+    def test_init_starts_a_glossary_and_keeps_the_analysts(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            hosts.init("cline", folder)
+            mine = Path(folder) / "glossary.md"
+            self.assertIn("kit.py find", mine.read_text())
+            mine.write_text("- Markets: division = Global Markets\n")
+            hosts.init("cline", folder)                                # a refresh keeps what the analyst confirmed
+            self.assertEqual(mine.read_text(), "- Markets: division = Global Markets\n")
+
+    def test_a_query_with_no_rows_is_flagged(self):
+        path = self.script(GOOD.replace("GROUP BY as_of_date, division", "AND division = 'Markets'\nGROUP BY as_of_date, division"))
+        record = runner.run(path)
+        self.assertIn("q1 returned no rows", runner.report(record))
+        self.assertIn("never report an empty result as a zero", runner.report(record))
+
+
+class Lookup(ScriptTestCase):
+    """`kit lookup`: a dimension's real values, read by a query the kit writes, matched in Python."""
+
+    def test_dataset_files_declare_their_dimensions(self):
+        from agent import connectors
+        ds = connectors.datasets()["usage_limits"]
+        self.assertEqual(ds.hierarchy("product"), ["book_total", "division", "business_line", "product"])
+        self.assertEqual(ds.hierarchy("nope"), [])
+        self.assertIn("Names to look up", api.describe("usage_limits"))
+
+    def test_the_kit_writes_a_small_guarded_query(self):
+        from kit import lookup
+        sql, levels, source = lookup.build("usage_limits", "product")
+        self.assertEqual(levels[-1], "product")
+        self.assertIn("partition_key = 'FY2025'", sql)                    # the default filters
+        self.assertIn("GROUP BY book_total, division, business_line, product, scenario, resource", sql)
+        self.assertNotIn("LIKE", sql)                                    # matching happens in Python
+        self.assertNotIn("amount", sql)                                  # names only, never amounts
+        with self.assertRaisesRegex(ValueError, "not a dimension.*book_total > division"):
+            lookup.build("usage_limits", "amount")
+        with self.assertRaisesRegex(ValueError, "Unknown dataset"):
+            lookup.build("nope", "division")
+
+    def test_words_are_matched_against_the_real_values(self):
+        said = api.lookup("usage_limits", "product", ["FX forwards", "loans", "Germany"])
+        self.assertIn("### FX forwards: USE", said)
+        self.assertIn("| product | FX Forwards | Group Total > Global Markets > FX | 1 | FX Forwards | exact |", said)
+        self.assertIn("### loans: ASK", said)
+        self.assertIn("SME Loans", said)
+        self.assertIn("Term Loans", said)
+        self.assertIn("### Germany: NOT FOUND", said)
+        self.assertIn("Never filter on it", said)
+        self.assertNotIn("lookup", hosts.SAFE_VERBS)                     # it reads data: the analyst approves
+
+    def test_a_word_naming_a_node_returns_its_block(self):
+        said = api.lookup("usage_limits", "product", ["FX"])
+        self.assertIn("### FX: USE", said)
+        self.assertIn("| business_line | FX | Group Total > Global Markets | 2 | FX Forwards, FX Options | exact |", said)
+        self.assertIn("the whole block, filtering on business_line = 'FX'", said)
+        self.assertIn("product IN (...)", said)
+
+    def test_the_block_under_a_known_node(self):
+        said = api.lookup("usage_limits", "product", [], under="division=Global Markets")
+        self.assertIn("6 product values", said)
+        self.assertNotIn("Term Loans", said)                              # another division's block
+        inside = api.lookup("usage_limits", "product", ["loans"], under="division=Corporate & Investment Banking")
+        self.assertIn("Probably product = 'Term Loans'", inside)          # SME Loans is outside this block
+        with self.assertRaisesRegex(ValueError, "no division is exactly 'Markets'.*Global Markets"):
+            api.lookup("usage_limits", "product", [], under="division=Markets")
+        with self.assertRaisesRegex(ValueError, "not above this column"):
+            api.lookup("usage_limits", "division", [], under="product=IR Swaps")
+
+    def test_values_are_kept_for_a_day(self):
+        from kit import lookup
+        calls, real = [], runner.send
+        runner.send = lambda sql, path: (calls.append(sql), real(sql, path))[1]
+        try:
+            api.lookup("usage_limits", "division", ["Markets"])
+            api.lookup("usage_limits", "division", ["Treasury"])          # another word, same column: no query
+            self.assertEqual(len(calls), 1)
+            api.lookup("usage_limits", "division", [], refresh=True)
+            self.assertEqual(len(calls), 2)
+        finally:
+            runner.send = real
+
+    def test_scripts_may_not_match_names(self):
+        for where in ("division LIKE '%Markets%'", "LOWER(division) = 'global markets'"):
+            with self.subTest(where):
+                path = self.script(GOOD.replace("GROUP BY as_of_date, division", f"AND {where}\nGROUP BY as_of_date, division"))
+                out = api.check(str(path))
+                self.assertFalse(out["ok"])
+                self.assertIn("kit.py lookup", out["report"])
+        built = self.script(GOOD.replace('both = run_sql("""', 'w = "LIKE"\nboth = run_sql(f"""').replace(
+            "GROUP BY as_of_date, division", "AND division {w} '%Markets%'\nGROUP BY as_of_date, division"))
+        record = runner.run(built)                                       # built at run time: refused when sent
+        self.assertIn("matches names", record["queries"][0]["error"])
+
+
+class Brief(ScriptTestCase):
+    """`kit brief`: stage 1 and 2 in one command, for hosts that ask a click per command (Cline)."""
+
+    def test_one_command_holds_setup_skills_datasets_and_names(self):
+        said = api.brief("How did RWA of Markets and CIB in Europe move since FY2025Q3 end, flash numbers")
+        for part in ("## 1. Setup", "KIT STATUS", "## 2. Skills", "### Skill usage_comparison", "## Steps",
+                     "## 3. Datasets", "## usage_limits (connector sample_lake)", "## 4. Names in the request"):
+            self.assertIn(part, said)
+        for name in ("Markets", "CIB", "Europe", "flash"):            # capitalised words and glossary words
+            self.assertIn(f"### {name}: USE", said)
+        self.assertNotIn("### FY2025Q3", said)                        # periods are the date rule's, not names
+        self.assertNotIn("## 5. Lookups", said)                       # no --lookup: no data read
+
+    def test_every_lookup_in_the_same_command(self):
+        said = api.brief("RWA of FX forwards and loans", lookups=["usage_limits.product=FX forwards,loans",
+                                                                 "usage_limits.division=Treasury"])
+        self.assertIn("## 5. Lookups", said)
+        self.assertIn("### FX forwards: USE", said)
+        self.assertIn("### loans: ASK", said)
+        self.assertIn("### Treasury: ASK", said)                      # one candidate: Treasury & ALM, confirm
+        with self.assertRaisesRegex(ValueError, "DATASET.COLUMN=WORD"):
+            api.brief("x", lookups=["product FX"])
+        block = api.brief("x", lookups=["usage_limits.product@division=Global Markets=swap"])
+        self.assertIn("The block under division = 'Global Markets': 6 product values.", block)
+        self.assertIn("Probably product = 'IR Swaps'", block)
+
+    def test_the_brief_holds_all_the_documentation(self):
+        from agent import config, connectors
+        said = api.brief("anything")
+        for path in config.SKILLS_DIR.glob("[!_]*.md"):
+            self.assertIn(f"### Skill {path.stem}", said)
+        for name, ds in connectors.datasets().items():
+            self.assertIn(f"## {name} (connector {ds.connector})", said)
+        self.assertIn("### Glossary (sample_lake)", said)
+
+    def test_cline_gets_the_fewer_clicks_rule_and_new_prints_the_script(self):
+        import contextlib, io, tempfile
+        from kit import cli
+        with tempfile.TemporaryDirectory() as folder:
+            hosts.init("cline", folder)
+            rule = (Path(folder) / ".clinerules" / "07-cline.md").read_text()
+            self.assertIn("kit.py brief", rule)
+            self.assertIn("07-cline.md", (Path(folder) / "AGENTS.md").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            hosts.init("claude", folder)
+            self.assertFalse(any(Path(folder).rglob("07-*.md")))         # Claude Code asks less: not needed
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            cli.main(["new", "Blurry names"])
+        self.assertIn("# %% Setup", printed.getvalue())                 # no need to open the file to fill it
+
+
+class Gates(ScriptTestCase):
+    """Names settled before the query, checked by the kit: known values (A), no open words (B), no whole-table pulls
+    at full granularity (C)."""
+    DOC = '"""RWA by division, FY2025Q3 end vs latest (synthetic data)."""'
+
+    def with_filter(self, where: str, doc: str | None = None) -> Path:
+        text = GOOD.replace("GROUP BY as_of_date, division", f"AND {where}\nGROUP BY as_of_date, division")
+        return self.script(text.replace(self.DOC, doc) if doc else text)
+
+    def test_a_made_up_name_is_refused(self):
+        out = api.check(str(self.with_filter("division = 'Markets'")))
+        self.assertFalse(out["ok"])
+        self.assertIn("division = 'Markets' is not a division the kit has seen in usage_limits", out["report"])
+        self.assertIn("kit.py lookup usage_limits division", out["report"])
+        out = api.check(str(self.with_filter("division = 'global markets'")))
+        self.assertIn("The data writes it 'Global Markets'", out["report"])
+        self.assertTrue(api.check(str(self.with_filter("division = 'Global Markets'")))["ok"])   # glossary knows it
+        api.lookup("usage_limits", "product", [])                                     # a lookup teaches the kit
+        self.assertTrue(api.check(str(self.with_filter("product IN ('FX Forwards', 'FX Options')")))["ok"])
+
+    def test_an_open_word_blocks_the_check_until_settled(self):
+        api.find(["loans"])                                                           # ASK: two products
+        out = api.check(str(self.script(GOOD)))
+        self.assertFalse(out["ok"])
+        self.assertIn("'loans' was looked up (ASK) but the script's docstring has no line", out["report"])
+        doc = '"""RWA by division (synthetic data).\nNames:\n- loans → ? (ASK: SME Loans; Term Loans)\n"""'
+        out = api.check(str(self.with_filter("division = 'Global Markets'", doc)))
+        self.assertIn("'loans' is still open", out["report"])
+        settled = doc.replace("→ ? (ASK: SME Loans; Term Loans)", "→ dropped: the analyst meant the division only")
+        path = self.with_filter("division = 'Global Markets'", settled)
+        self.assertTrue(api.check(str(path))["ok"])
+        self.assertIn("Your words, as the data names them", (path.parent / "plan.html").read_text())
+        self.assertTrue(api.check(str(self.script(GOOD)))["ok"])                     # answered: no longer pending
+
+    def test_new_writes_the_words_into_the_script(self):
+        api.find(["Markets", "loans"])
+        text = Path(api.new("Words")["script"]).read_text()
+        self.assertIn("- Markets → division = Global Markets (glossary)", text)
+        self.assertIn("- loans → ? (ASK: ", text)
+
+    def test_whole_table_pulls_are_refused(self):
+        star = GOOD.replace("SELECT as_of_date, division, SUM(amount) AS rwa", "SELECT *").replace(
+            "GROUP BY as_of_date, division", "")
+        self.assertIn("SELECT * on usage_limits", api.check(str(self.script(star)))["report"])
+        fine = GOOD.replace("division, SUM", "product_id, location, SUM").replace(
+            "GROUP BY as_of_date, division", "GROUP BY as_of_date, product_id, location").replace(
+            "as_of_date IN ('2025-09-30', '2026-03-26')", "as_of_date >= '2025-04-01'")
+        out = api.check(str(self.script(fine)))
+        self.assertIn("a fine level the kit has not sized: look it up first", out["report"])   # the dictionary first
+        api.brief("x", lookups=["usage_limits.product_id", "usage_limits.location"])
+        from kit import settle
+        out = api.check(str(self.script(fine)))
+        if settle.MAX_ROWS >= 16 * 6 * settle.DATES:                                 # the sample lake is small:
+            self.assertTrue(out["ok"], out["report"])                                # sized, and under the limit
+        raw = fine.replace("SUM(amount) AS rwa", "component_code, amount").replace(
+            "GROUP BY as_of_date, product_id, location", "")
+        api.lookup("usage_limits", "component_code", [])
+        out = api.check(str(self.script(raw)))
+        self.assertIn("would return about", out["report"])
+        self.assertIn("full granularity", out["report"])
+        self.assertTrue(api.check(str(self.script(GOOD)))["ok"])                     # two dates by division: fine
+
+
+class StepByStep(ScriptTestCase):
+    """One step at a time: run the written steps, read the result, write the next; earlier steps replay from their
+    saved results (nothing sent again), so the script stays whole for the final run and the shared copy."""
+    STEP1 = GOOD.split("# %% Step 2")[0]
+    STEP2 = "# %% Step 2" + GOOD.split("# %% Step 2")[1].split("# %% Answer")[0]
+
+    def stage(self, path: Path, step2: bool, answer: bool) -> dict:
+        text = (self.STEP1 + (self.STEP2 if step2 else "# %% Step 2: change by division\n# (after step 1's result)\n\n")
+                + ("# %% Answer" + GOOD.split("# %% Answer")[1] if answer else "# %% Answer\n# answer(...)\n"))
+        path.write_text(text)
+        checked = api.check(str(path))
+        self.assertTrue(checked["ok"], checked["report"])
+        return {**api.run(str(path), checked["code"]), "check": checked}
+
+    def test_run_one_step_then_the_next_without_sending_it_again(self):
+        from kit import runner
+        sent, real = [], runner.send
+        runner.send = lambda sql, path: (sent.append(sql), real(sql, path))[1]
+        try:
+            path = Path(api.new("Step by step")["script"])
+            first = self.stage(path, step2=False, answer=False)
+            self.assertEqual(first["status"], "ran", first["report"])
+            self.assertIn("Step 2 waits for their result", first["check"]["report"])                 # the plan says step 2 waits
+            self.assertIn("Not written yet", (path.parent / "plan.html").read_text())
+            self.assertIn("STEP BY STEP", first["report"])
+            self.assertIn("write Step 2: change by division", first["report"])
+            self.assertEqual(len(sent), 1)
+
+            second = self.stage(path, step2=True, answer=False)
+            self.assertEqual(len(sent), 1)                                     # step 1 replayed: nothing sent
+            self.assertIn("1 earlier result reused", second["check"]["report"])
+            self.assertIn("unchanged since the last run", second["report"])
+            self.assertIn("saved result of run 1, not sent again", second["report"])
+            self.assertIn("Write the Answer cell", second["report"])
+
+            final = self.stage(path, step2=True, answer=True)
+            self.assertEqual(final["status"], "answered", final["report"])
+            self.assertEqual(len(sent), 1)
+            self.assertTrue((path.parent / "analysis_standalone.py").is_file())   # the whole script, shareable
+
+            api.check(str(path))
+            fresh = api.run(str(path), api.check(str(path))["code"], fresh=True)
+            self.assertEqual(len(sent), 2)                                     # --fresh: sent again
+            self.assertNotIn("not sent again", fresh["report"])
+        finally:
+            runner.send = real
+
+    def test_steps_are_written_in_order(self):
+        gap = GOOD.replace("both = run_sql(", "# waits\nboth_later = None and run_sql(").split("# %% Step 1")[0] + \
+            "# %% Step 1: RWA by division on both dates\n# waits\n\n" + self.STEP2 + "# %% Answer\n# later\n"
+        out = api.check(str(self.script(gap)))
+        self.assertFalse(out["ok"])
+        self.assertIn("Step 1 (line", out["report"])
+        self.assertIn("has no code but a later cell does", out["report"])
 
 
 class Broker(ScriptTestCase):
@@ -484,7 +1019,7 @@ class Status(ScriptTestCase):
     def test_ready_with_local_sources(self):
         text = api.status()
         self.assertIn("SETUP: READY", text)
-        self.assertIn("sample_lake [sqlite]: READY", text)
+        self.assertIn("| sample_lake | sqlite | READY |", text)
         self.assertIn("1. Ask a question in your own words", text)
         self.assertIn("usage_comparison", text)
         self.assertNotIn("broker", text)
@@ -493,7 +1028,7 @@ class Status(ScriptTestCase):
         from agent import connectors
         connectors.OVERRIDES["sample_lake"] = {"needs_login": True}
         text = api.status()
-        self.assertIn("sample_lake [sqlite]: NEEDS THE ANALYST", text)
+        self.assertIn("| sample_lake | sqlite | NEEDS THE ANALYST |", text)
         self.assertIn("1. Sign in to sample_lake: done by you in your own terminal", text)
         steps = text.split("IF THE ANALYST PICKS SIGN-IN", 1)[1]                  # the outside-the-chat steps
         self.assertIn("**[Workflow 1/5 · Setup] · Needs you, outside this chat**", steps)
@@ -504,14 +1039,14 @@ class Status(ScriptTestCase):
         self.start()
         text = api.status()
         self.assertNotIn("IF THE ANALYST PICKS SIGN-IN", text)
-        self.assertIn("sample_lake [sqlite]: READY: signed in through the broker", text)
+        self.assertIn("| sample_lake | sqlite | READY | signed in through the broker |", text)
         self.assertNotIn("Sign in to", text)
 
     def test_missing_local_data_needs_the_administrator(self):
         from agent import connectors
         connectors.OVERRIDES["sample_lake"] = {"data": str(Path(self._tmp) / "empty")}
         text = api.status()
-        self.assertIn("sample_lake [sqlite]: NEEDS THE KIT'S ADMINISTRATOR", text)
+        self.assertIn("| sample_lake | sqlite | NEEDS THE KIT'S ADMINISTRATOR |", text)
         self.assertIn("Ask the kit's administrator to fix: sample_lake: no local data", text)
 
     def test_recent_analyses_are_offered(self):
@@ -542,7 +1077,18 @@ class LocalPython(unittest.TestCase):
             self.assertFalse(status._venv_in_kit())                               # on the local drive: no note
 
 
-class Markdown(unittest.TestCase):
+class Pages(unittest.TestCase):
+    def test_cli_lists_are_tables(self):
+        self.assertTrue(api.skills().startswith("| Skill | What it does |\n|---|---|\n| "))
+        self.assertIn("| Dataset | Source | What it holds |", api.describe())
+        self.assertIn("| usage_limits | sample_lake |", api.describe())
+
+    def test_markdown_table_aligns_numbers_and_escapes_pipes(self):
+        text = runner.markdown_table([["A|B", 71213, 0.786807, None], ["C", 5, 1234.5, 2]], ["name", "n", "r", "m"])
+        self.assertEqual(text.splitlines()[1], "|---|---:|---:|---:|")
+        self.assertIn("| A\\|B | 71,213 | 0.7868 |  |", text)
+        self.assertIn("| C | 5 | 1,234.50 | 2 |", text)
+
     def test_filters_lists_each_and_condition_with_subqueries_on_their_own_rows(self):
         rows = runner.filters("WITH c AS (SELECT * FROM t WHERE k = 1) SELECT a FROM t WHERE partition_key = 'FY2025' "
                               "AND (x = 1 OR y = 2) AND z IN (SELECT 1 FROM t WHERE q = 'v')")
@@ -550,8 +1096,86 @@ class Markdown(unittest.TestCase):
                                 ("z", "z IN (<subquery>)"), ("k", "k = 1"), ("q", "q = 'v'")])
         self.assertEqual(runner.filters("not sql at all ((("), [])
 
-    def test_table_aligns_numbers_and_escapes_pipes(self):
-        text = runner.markdown_table([["A|B", 71213, 0.786807, None], ["C", 5, 1234.5, 2]], ["name", "n", "r", "m"])
-        self.assertEqual(text.splitlines()[1], "|---|---:|---:|---:|")
-        self.assertIn("| A\\|B | 71,213 | 0.7868 |  |", text)
-        self.assertIn("| C | 5 | 1,234.50 | 2 |", text)
+    def test_table_aligns_numbers_escapes_html_and_keeps_raw_values(self):
+        from kit import pages
+        text = pages.data_table([["A<B", 71213, 0.786807, None], ["C", 5, 1234.5, 2]], ["name", "n", "r", "m"], 7)
+        self.assertIn('<td>A&lt;B</td><td class="n" data-v="71213">71,213</td><td class="n" data-v="0.786807">0.7868'
+                      '</td><td class="n"></td>', text)
+        self.assertIn('<td class="n" data-v="1234.5">1,234.50</td>', text)
+        self.assertIn('id="t7"', text)
+        self.assertIn('data-copy="t7"', text)
+        self.assertIn("2 rows", text)
+
+    def test_the_template_is_self_contained_and_fills_each_slot_once(self):
+        from kit import pages
+        html = pages.page("T {{body}}", "M", ["<p>B</p>"])
+        self.assertEqual(html.count("<p>B</p>"), 1)
+        self.assertIn("<title>T {{body}}</title>", html)                        # a title is never filled again
+        self.assertNotRegex(html, r'(src|href)="(https?:)?//|@import|url\(')     # no external file or font
+        self.assertIn("navigator.clipboard", html)
+        self.assertIn(": cell.textContent", html)            # a table in a folded panel copies in full (innerText: empty)
+        self.assertIn('"text/plain"', html)
+
+    def test_charts_are_svg_with_a_value_on_each_mark(self):
+        import xml.etree.ElementTree as ET
+        from kit import charts
+        labels = ["Corporate & Investment Banking", "Global Markets", "Retail", "Treasury"]
+        for kind in charts.KINDS:
+            with self.subTest(kind):
+                svg = charts.svg(kind, labels, {"q3": [122079, 69523, -500.5, None], "latest": [1, 2, 3, 4]}, "T")
+                root = ET.fromstring(svg)                                       # well-formed
+                marks = [m for m in root.iter() if m.get("class") == "mark"]
+                titles = [m.find("{http://www.w3.org/2000/svg}title").text for m in marks]
+                self.assertEqual(len(titles), 7)                                # one per value, none for None
+                self.assertIn("Corporate &amp; Investment Banking · q3: 122,079", svg)
+                self.assertIn("-500.50", " ".join(titles))
+        with self.assertRaises(ValueError):
+            charts.svg("pie", labels, {"a": [1, 2, 3, 4]})
+        self.assertEqual(charts.nice_ticks(0, 122815)[:3], [0, 50000, 100000])
+        line = charts.svg("line", ["a", "b", "c"], {"rwa": [237790, 240100, 243200]})
+        self.assertNotIn(">0</text>", line)                  # a line's axis fits its data: movement stays visible
+        self.assertIn(">240K</text>", line)
+        bar = charts.svg("bar", ["a", "b"], {"rwa": [5, 7]})
+        self.assertIn(">0</text>", bar)                      # bars start at zero
+        heights = [int(re.search(r'viewBox="0 0 760 (\d+)"', charts.svg("barh", list("ab" * n), {"v": [1] * 2 * n}))
+                       .group(1)) for n in (1, 10)]
+        self.assertLess(heights[0], heights[1])              # a horizontal bar chart grows with its bars
+        self.assertEqual([charts.short(v) for v in (950, 12500, 3_400_000, -2e9)], ["950", "12.5K", "3.4M", "-2B"])
+
+    def test_axis_labels_never_repeat(self):
+        from kit import charts
+        self.assertEqual(charts.tick_labels([0, 2e5, 4e5, 1e6]), ["0", "200K", "400K", "1M"])
+        for lo, hi in [(10001, 10004), (1_250_012_345, 1_250_012_347.5), (0.0012, 0.0034), (-9e6, 4e5), (7, 7)]:
+            with self.subTest(lo=lo):
+                ticks = charts.nice_ticks(lo, hi)
+                texts = charts.tick_labels(ticks)
+                self.assertEqual(len(set(texts)), len(texts), texts)    # 10,001 and 10,002 are not both "10K"
+
+    def test_labels_do_not_overlap_or_leave_the_picture(self):
+        """The layout arithmetic the browser check confirmed: a heuristic, so a change cannot quietly undo it."""
+        import math
+        from kit import charts
+        long = [f"Retail & Commercial Banking International {i}" for i in range(60)]
+        for kind, labels in [("bar", [f"D{i:02d}" for i in range(60)]), ("bar", long), ("bar", long[:9]),
+                             ("line", [f"2025-{1 + i // 84:02d}-{1 + i % 28:02d}" for i in range(1000)]),
+                             ("line", long[:25]), ("line", ["2025-01-01", "2025-12-31"])]:
+            with self.subTest(kind=kind, n=len(labels), first=labels[0]):
+                svg = charts.svg(kind, labels, {"v": [float(i) for i in range(len(labels))]})
+                slanted = [(float(x), float(y)) for x, y in re.findall(r"translate\(([\d.]+),([\d.]+)\) rotate", svg)]
+                flat = [float(x) for x in re.findall(r'<text x="([\d.]+)" y="[\d.]+" text-anchor="middle"', svg)]
+                width = charts.text_width(charts._cut(labels[0], 18))
+                if slanted:
+                    xs = [x for x, _ in slanted]
+                    gaps = [b - a for a, b in zip(xs, xs[1:])]
+                    self.assertGreaterEqual(min(gaps or [99]) * math.sin(charts.SLANT), charts.ROW - 0.5)
+                    self.assertGreaterEqual(xs[0] - width * math.cos(charts.SLANT), 0)      # the first one fits
+                else:
+                    self.assertTrue(flat)
+                    gaps = [b - a for a, b in zip(flat, flat[1:])]
+                    self.assertGreaterEqual(min(gaps or [99]), width, labels[:3])
+                    self.assertGreaterEqual(flat[0] - width / 2, 0)
+                    self.assertLessEqual(flat[-1] + width / 2, charts.WIDTH)
+        legend = charts.svg("bar", ["a"], {f"Series with a fairly long name {k}": [1.0] for k in range(8)})
+        xs = [float(x) for x in re.findall(r'<text x="([\d.]+)" y="[\d.]+" class="ink">', legend)]
+        self.assertTrue(all(x + charts.text_width("x" * 24) <= charts.WIDTH for x in xs))   # it wraps instead
+        self.assertIn("…ng name 7<title>Series with a fairly long name 7</title>", legend)  # cut in the middle

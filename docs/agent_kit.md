@@ -59,9 +59,12 @@ rebuilt at the end:
   queries through the guards, and records what each cell produced.
 - The answer is a template whose numbers are **references to script variables**. The model never types a
   number into it.
-- The finished script runs on its own, outside any agent host (`python analysis.py` after uncommenting the Setup
-  cell's `sys.path` line, which makes the `kit` package importable; it then queries directly, asking for the
-  password with getpass, with no broker). It is the deliverable, the audit trail and the replay all at once.
+- The script keeps the layout `kit new` wrote (docstring, Setup, `Step N:` cells, Answer); `kit check` refuses any
+  other (`runner.check_layout`), so plans, records and copies can rely on it.
+- Each run that answers also writes `analysis_standalone.py` (`kit/standalone.py`): the same analysis cells with a
+  Setup cell that connects by itself (standard library, pandas, pyodbc for ODBC sources; connection strings only,
+  no sign-in), asking for the user ID and the password (getpass) and keeping them in memory. Anyone can run or
+  share it without the kit. The script is the deliverable, the audit trail and the replay all at once.
 
 ```python
 """RWA by division, FY2025Q3 end vs latest.
@@ -69,7 +72,7 @@ Request: /usage_comparison RWA by division, FY2025Q3 end vs latest
 Skill: usage_comparison
 """
 # %% Setup (written by kit new; do not edit)
-from kit.script import run_sql, read_input, answer   # work standalone too, outside the kit
+from kit.script import run_sql, read_input, answer   # analysis_standalone.py defines these itself
 
 # %% Step 1: RWA by division on both dates
 both = run_sql("""
@@ -91,6 +94,13 @@ RWA rose most in {top.division}, by {top.change:,.0f}, from {top.q3_end:,.0f} to
 """, tables={"Change by division": compare})
 ```
 
+Charts are presentation, so they are not in the script: an optional `page.json` beside it names answer tables to
+draw, and `kit page` redraws `answer.html` from the last run when only the look changes:
+
+```json
+{"charts": [{"table": "Change by division", "kind": "barh", "y": "change", "title": "RWA change by division"}]}
+```
+
 The runner's static check enforces these rules for the script (they are not just written in the host's
 instructions):
 - Imports are limited to `kit.script` and `pysandbox.ALLOWED_MODULES`.
@@ -103,14 +113,20 @@ instructions):
 
 | Module | Does | Reuses from `agent/` |
 |---|---|---|
-| `kit/script.py` | `run_sql`, `read_input`, `answer`. Under `kit run` they talk to the runner; standalone they connect directly (the password is asked once and not stored) | replay `_SETUP`, `run_sql`, `fill` |
-| `kit/runner.py` | `plan(script)`: the queries and input files a run would use, read without running it. `run(script)`: static check; SQL pre-check (`check_select`, required filters); isolated `python -I`; query cache; per-cell record; compact report | `pysandbox`, `datalake`, `tablecache` |
+| `kit/script.py` | `run_sql`, `read_input`, `answer`. Under `kit run` they talk to the runner; imported outside it they connect directly (the password is asked once and not stored) | replay `_SETUP`, `run_sql`, `fill` |
+| `kit/pages.py`, `kit/templates/page.html`, `kit/charts.py` | The analyst's pages: one predefined template (Material look, self-contained, a Copy button per table that sends tab-separated raw numbers for Excel plus HTML), filled by `pages.py`; charts from `page.json` drawn as inline SVG (bar, barh, line) with the exact value on hover; category labels thinned and slanted so none overlap or leave the picture, axis labels that never repeat, a legend that wraps | — |
+| `kit/names.py` | `kit find`: the analyst's words matched against the connectors' and the workspace's `glossary.md` and the datasets' documentation (glossary, exact, initials, shared word, close spelling), with a verdict USE / ASK / NOT FOUND. Documentation only | `connectors.datasets` |
+| `kit/settle.py` | The gates in `kit check` that names were settled before the query: filter values on dimensions must be known (docs, glossary, lookups); the analyst's open words (`.kit/names.json`) must be answered in the docstring's `Names:` lines, shown first on the plan page; each query's rows are estimated from the dictionary and whole-table pulls refused | `connectors`, `names` |
+| `kit/brief.py` | `kit brief`: status, every skill and dataset in full, the glossaries, the request's names (`find`) and any lookups in one command, for hosts that ask a click per command (Cline; rule `content/host_rules/cline.md`) | `status`, `names`, `lookup` |
+| `kit/lookup.py` | `kit lookup`: a dimension's real values (dataset file `dimensions:`, optional `dictionary:` view), read by a query the kit writes, kept a day, matched against the analyst's words; analysis SQL may not match names (`runner.fuzzy_problem`) | `connectors`, `datalake.check_required_filters` |
+| `kit/standalone.py` | `analysis_standalone.py` after each answered run: the script's cells with a Setup cell that needs no kit (getpass sign-in, CSV round trip as under the kit) | — |
+| `kit/runner.py` | `plan(script)`: the queries and input files a run would use, read without running it. `run(script)`: static check; SQL pre-check (`check_select`, required filters); isolated `python -I`; query cache; step by step (runs up to the last written step; `reusable` replays a query run within a day from its saved result, `--fresh` re-reads); per-cell record; compact report | `pysandbox`, `datalake`, `tablecache` |
 | `kit/broker.py` | Started by the person once per session: logins held in memory, read-only connections, the 15-minute query limit | `connectors`, `datalake.Lake`, `credentials` |
 | `kit/evidence.py` | Checks the answer template: lists what each `{…}` bound to; flags untraced literals | number helpers in `checks.py`, `replay.py` |
 | `kit/guard.py` | `guard(command or edit) -> allow / deny + reason`: no `python` on a script outside `kit run`, no reads of `runs/*/results/` or `inputs/` except through the kit, no edits to `kit/` | — |
 | `kit/content.py` | Loads skills, dataset notes and templates from `content/` | `skills.py` (parser extended for the folder layout) |
 | `kit/status.py` | `status`: each data source's state (READY, needs the analyst's sign-in, needs the administrator) from settings and local files only, recent analyses, and the numbered next steps the agent offers | `connectors`, `skills` |
-| `kit/api.py` | One function per verb: `status`, `new`, `check` (the checks, `plan.md` for the analyst and a short message pointing to it, with a plan code; records the script's fingerprint), `run` (only a script whose current version passed `check`, with that check's plan code; writes `answer.md`), `describe`, `grade`, `guard`, `init` | — |
+| `kit/api.py` | One function per verb: `status`, `new`, `check` (the checks, `plan.html` for the analyst (`kit/pages.py`) and a short message pointing to it, with a plan code; records the script's fingerprint), `run` (only a script whose current version passed `check`, with that check's plan code; writes `answer.html`), `page` (redraws `answer.html` from the last run's record and `page.json`; runs nothing), `describe`, `grade`, `guard`, `init` | — |
 | `kit/cli.py` | `kit <verb>`: argument parsing over `api`, printing plain text | — |
 
 Each run's record sits next to its script:
@@ -150,7 +166,8 @@ field hosts use to pick a skill.
 ## 6. Host adapters (layer 4)
 
 `kit init --host <name> <folder>` creates the analyst's workspace from `content/`. It is the only code that
-knows a host's file names.
+knows a host's file names. The folders the kit writes (`runs/`, `.kit/`) are made by `kit.private_folder`, which puts
+a `.gitignore` of `*` in each: analyses stay in one known place in the project and out of git.
 
 | | Cline (now) | Claude Code (later) | GitHub Copilot (later) |
 |---|---|---|---|

@@ -16,6 +16,7 @@ import ast
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,7 +36,6 @@ STATE_DIR = lambda: config.SANDBOX_DIR / ".kit"   # where the broker's address i
 CPU_SECONDS = 120            # the script's own work; time spent waiting for the lake does not count
 MAX_STDOUT = 2000            # printed output kept per cell
 REPORT_ROWS = 10
-STANDALONE = "import sys; sys.path.insert(0, "          # starts the Setup line that lets a person run a script by hand
 _CELL = re.compile(r"^# %%(.*)$", re.MULTILINE)
 _KIT_CALLS = {"run_sql", "read_input", "answer"}
 
@@ -64,14 +64,7 @@ def check_script(text: str) -> list[str]:
     except SyntaxError as e:
         return [f"line {e.lineno}: syntax error: {e.msg}"]
     problems = []
-    lines = text.splitlines()
     for node in tree.body:
-        if STANDALONE in lines[node.lineno - 1]:                  # the Setup line for running the script by hand
-            message = (f"line {node.lineno}: comment out the line for running the script yourself (`# {STANDALONE}"
-                       "...`) again. `kit check` and `kit run` set up the kit themselves.")
-            if message not in problems:
-                problems.append(message)
-            continue
         if isinstance(node, ast.ImportFrom) and node.module == "kit.script" and not node.level:
             bad = [a.name for a in node.names if a.name not in _KIT_CALLS]
             if bad:
@@ -94,6 +87,59 @@ def check_script(text: str) -> list[str]:
     return problems + check_sql(tree)
 
 
+_STEP = re.compile(r"^Step (\d+)\s*:\s*\S")
+LAYOUT = ('Keep the layout `kit new` wrote: the docstring (title, Request, Skill); "# %% Setup" with only the kit '
+          'import; one "# %% Step N: <short title>" cell per step, numbered from 1, each with its code; then '
+          '"# %% Answer" with only the answer(...) call')
+
+
+def check_layout(text: str, skill_steps: int | None = None) -> list[str]:
+    """The script's shape, which the plan, the record and the shared copy all rely on: the cells `kit new` wrote,
+    in order, each step's code in its own cell. `skill_steps`: how many steps the script's skill has (one cell
+    each). Run by `kit check` beside check_script; an agent that rewrites the file freely is sent back here."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []                                            # check_script reports it
+    problems = []
+    if not ast.get_docstring(tree):
+        problems.append("the script must start with its docstring (title, Request, Skill) as `kit new` wrote it.")
+    cells = split_cells(text)
+    titles = [c["title"] for c in cells] if _CELL.search(text) else []
+    if not titles or not titles[0].startswith("Setup"):
+        problems.append('the first cell must be "# %% Setup" (no cell markers found, or a different first cell).')
+        return _layout(problems)
+    statements = lambda cell: [n for n in tree.body if cell["line"] <= n.lineno < cell["end"]]
+    for i, c in enumerate(cells):
+        c["end"] = cells[i + 1]["line"] if i + 1 < len(cells) else 10**9
+    setup = [n for n in statements(cells[0]) if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    if any(not (isinstance(n, ast.ImportFrom) and n.module == "kit.script") for n in setup):
+        problems.append("the Setup cell holds only `from kit.script import run_sql, read_input, answer`: move "
+                        "other code into a Step cell.")
+    steps, last = cells[1:-1], cells[-1]
+    if len(cells) < 2 or last["title"].lower() != "answer":
+        problems.append('the last cell must be "# %% Answer".')
+        steps = cells[1:]
+    elif any(not _is_answer(n) for n in statements(last)):
+        problems.append("the Answer cell holds only the answer(...) call: compute its values in the Step cells.")
+    written = [bool(statements(c)) for c in steps]          # step by step: later steps may wait for a result
+    for n, c in enumerate(steps, 1):
+        m = _STEP.match(c["title"])
+        if not m or int(m.group(1)) != n:
+            problems.append(f'cell "{c["title"]}" (line {c["line"]}) should be "# %% Step {n}: <short title>".')
+        elif not written[n - 1] and (any(written[n:]) or statements(last)):
+            problems.append(f"Step {n} (line {c['line']}) has no code but a later cell does: write the steps in "
+                            "order (a step may wait only while every step after it and the Answer wait too).")
+    if skill_steps and len(steps) != skill_steps:
+        problems.append(f"the skill has {skill_steps} steps and the script has {len(steps)} Step cells: one cell "
+                        "per skill step, in the skill's order.")
+    return _layout(problems)
+
+
+def _layout(problems: list[str]) -> list[str]:
+    return [f"layout: {p}" for p in problems] + ([f"layout: {LAYOUT}."] if problems else [])
+
+
 def _answer_shape(call: ast.Call) -> list[str]:
     """The template must be a plain string literal with {variable} fields, so the kit fills each number itself and
     records where it came from. A prepared string (an f-string, .format, a variable) arrives with the numbers already
@@ -105,7 +151,8 @@ def _answer_shape(call: ast.Call) -> list[str]:
     if not (isinstance(template, ast.Constant) and isinstance(template.value, str)):
         kind = "an f-string" if isinstance(template, ast.JoinedStr) else "not a plain string"
         problems.append(f"line {call.lineno}: the answer template is {kind}, so its numbers cannot be traced: {how}.")
-    extra = [k.arg for k in call.keywords if k.arg != "tables"] + (["a third argument"] if len(call.args) > 2 else [])
+    extra = [k.arg for k in call.keywords if k.arg != "tables"] + \
+        (["a third argument"] if len(call.args) > 2 else [])
     if extra:
         problems.append(f"line {call.lineno}: answer() takes only the template and tables=; "
                         f"not {', '.join(map(str, extra))}: {how}.")
@@ -117,14 +164,56 @@ def _is_answer(node: ast.stmt) -> bool:
             and getattr(node.value.func, "id", "") == "answer")
 
 
+PLACE = re.compile(r"\{[^{}]+\}")
+
+
+def template(arg: ast.expr) -> str | None:
+    """The SQL of a query built at run time from an f-string, with each value shown as `{expression}`, so its
+    filters can be listed and checked before the run (a step's query is usually built from an earlier result).
+    None when the SQL is a variable or an expression the kit cannot read."""
+    if not isinstance(arg, ast.JoinedStr):
+        return None
+    return "".join(v.value if isinstance(v, ast.Constant) else "{" + ast.unparse(v.value) + "}"
+                   for v in arg.values).strip()
+
+
+def parsable(sql: str) -> str:
+    """A template the SQL parser reads: a `{expression}` outside quotes becomes the string `'{expression}'`, one
+    inside a quoted string stays as it is; either stands for the value the run fills in."""
+    parts = sql.split("'")                      # even parts are outside quotes ('' escapes split into two empties)
+    return "'".join(PLACE.sub(lambda m: f"'{m.group(0)}'", part) if i % 2 == 0 else part
+                    for i, part in enumerate(parts))
+
+
+def pretty(sql: str) -> str:
+    """The SQL laid out one clause and one condition per line, for reading only (the kit runs the SQL as the script
+    wrote it). Unchanged when the parser cannot read it."""
+    try:
+        return sqlglot.parse_one(sql, read="sqlite").sql(dialect="sqlite", pretty=True)
+    except sqlglot.errors.ParseError:
+        return sql.strip()
+
+
+def readable(sql: str) -> str | None:
+    """The template when the SQL parser reads it, else None: a `{...}` that stands for SQL rather than a value
+    (a keyword, a whole condition) is checked only when the run sends the full query."""
+    try:
+        return sql if sql and sqlglot.parse_one(sql, read="sqlite") else None
+    except sqlglot.errors.ParseError:
+        return None
+
+
 def check_sql(tree: ast.Module) -> list[str]:
-    """Every query written literally in a run_sql call, checked without the server, so a bad query is refused
-    before any other query runs. A query built at run time is checked when it is sent."""
+    """Every query in a run_sql call, checked without the server, so a bad query is refused before any other
+    query runs: a literal one as it is, an f-string one as its template (its `{values}` stand for what the run
+    fills in; the full SQL is checked again when it is sent)."""
     problems = []
     for node in ast.walk(tree):
-        if (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "run_sql" and node.args
-                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
-            problem = datalake.static_problem(node.args[0].value)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "run_sql" and node.args:
+            arg = node.args[0]
+            sql = (arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                   else readable(parsable(template(arg) or "")))
+            problem = sql and (fuzzy_problem(sql) or datalake.static_problem(sql))
             if problem:
                 problems.append(f"line {node.lineno}: {problem}")
     return problems
@@ -147,6 +236,8 @@ def plan(text: str) -> list[dict]:
         step = {"op": name, "cell": cell_of(node.lineno), "title": cells[cell_of(node.lineno) - 1]["title"],
                 "line": node.lineno, "literal": literal,
                 "text": arg.value.strip() if literal else ast.unparse(arg)}
+        if name == "run_sql" and not literal and template(arg):
+            step["template"] = template(arg)          # an f-string: its SQL with {values} filled in at run time
         if name == "run_sql":
             given = next((k.value.value for k in node.keywords if k.arg == "source"
                           and isinstance(k.value, ast.Constant)), None)
@@ -189,19 +280,22 @@ def filters(sql: str) -> list[tuple[str, str]]:
 
 
 def markdown_table(rows: list[list], header: list[str]) -> str:
-    """A GitHub-style table (no extra package): numbers right-aligned with thousands separators, so the analyst
-    reads the result directly in chat panes that render markdown (VS Code, Cline, Claude Code)."""
+    """A table for the CLI and chat (GitHub markdown, no extra package): numbers right-aligned with thousands
+    separators. Cline, Claude Code and VS Code render it; in a plain terminal it still reads as columns."""
     def cell(v):
-        if isinstance(v, bool) or v is None:
-            return "" if v is None else str(v)
+        if v is None:
+            return ""
+        if isinstance(v, bool):
+            return str(v)
         if isinstance(v, int) or (isinstance(v, float) and v.is_integer() and abs(v) < 1e15):
             return f"{int(v):,}"
         if isinstance(v, float):
             return f"{v:,.4g}" if abs(v) < 1 else f"{v:,.2f}"
         return str(v).replace("|", "\\|").replace("\n", " ")
-    numeric = [all(isinstance(r[i], (int, float)) and not isinstance(r[i], bool) for r in rows if r[i] is not None)
-               and any(r[i] is not None for r in rows) for i in range(len(header))]
-    lines = ["| " + " | ".join(map(str, header)) + " |",
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    numeric = [any(number(r[i]) for r in rows) and all(number(r[i]) or r[i] is None for r in rows)
+               for i in range(len(header))]
+    lines = ["| " + " | ".join(str(h).replace("|", "\\|") for h in header) + " |",
              "|" + "|".join("---:" if n else "---" for n in numeric) + "|"]
     lines += ["| " + " | ".join(cell(v) for v in r) + " |" for r in rows]
     return "\n".join(lines)
@@ -214,7 +308,7 @@ def sha(text: str) -> str:
 
 # ---------------------------------------------------------------- running it
 
-def run(script: Path) -> dict:
+def run(script: Path, fresh: bool = False) -> dict:
     """Check and run one script; keep the record beside it. Returns the record (never raises for the script's
     own errors: they are in the record)."""
     script = Path(script).resolve()
@@ -224,16 +318,36 @@ def run(script: Path) -> dict:
     (run_dir / "history").mkdir(exist_ok=True)
     (run_dir / "history" / f"{n:03d}.py").write_text(text)
     record = {"run": n, "script": script.name, "started": datetime.now().isoformat(timespec="seconds"),
-              "sha": hashlib.sha256(text.encode()).hexdigest()[:12], "queries": [], "cells": [], "answer": None}
+              "sha": hashlib.sha256(text.encode()).hexdigest()[:12], "queries": [], "cells": [], "answer": None,
+              "fresh": fresh}
     started = time.monotonic()
     problems = check_script(text)
     if problems:
         record.update(status="refused", problems=problems)
     else:
         _execute(text, run_dir, n, record)
+        _mark_steps(text, run_dir, n, record)
     record["seconds"] = round(time.monotonic() - started, 2)
     _keep(run_dir, n, record)
     return record
+
+
+def _written(code: str) -> bool:
+    return any(line.strip() and not line.strip().startswith("#") for line in code.splitlines()[1:])
+
+
+def _mark_steps(text: str, run_dir: Path, n: int, record: dict) -> None:
+    """Step by step: which cells are as the last run had them with every query reused (the report folds them),
+    and which steps are still to write (the report says what comes next)."""
+    cells = split_cells(text)
+    before = run_dir / "history" / f"{n - 1:03d}.py"
+    old = {c["title"]: c["code"] for c in split_cells(before.read_text())} if before.is_file() else {}
+    for cell in record["cells"]:
+        code = cells[cell["cell"] - 1]["code"] if cell["cell"] <= len(cells) else None
+        mine = [q for q in record["queries"] if q["cell"] == cell["cell"]]
+        cell["unchanged"] = bool(code and old.get(cell["title"]) == code and mine
+                                 and all(q.get("reused_from") for q in mine))
+    record["waiting"] = [c["title"] for c in cells[1:] if not _written(c["code"])]
 
 
 def _execute(text: str, run_dir: Path, n: int, record: dict) -> None:
@@ -265,6 +379,9 @@ def _execute(text: str, run_dir: Path, n: int, record: dict) -> None:
     record["answer"] = _keep_tables(done["answer"], results) if done["answer"] else None
     failed = next((c for c in done["cells"] if not c["ok"]), None)
     record["status"] = "failed" if failed else ("answered" if record["answer"] else "ran")
+    if failed:                          # the cells after the failed one never ran: the report lists them as such
+        record["not_run"] = [{"cell": i, "title": c["title"], "line": c["line"]}
+                             for i, c in enumerate(job["cells"], 1) if i > failed["cell"]]
 
 
 def _talk(proc, job: dict, results: Path, n: int, record: dict) -> dict | None:
@@ -287,21 +404,22 @@ def _query(msg: dict, results: Path, n: int, k: int, record: dict) -> dict:
     sql, entry = str(msg["sql"]), {"q": k, "cell": msg["cell"], "sql": msg["sql"], "source": msg.get("source")}
     path = results / f"r{n:03d}_q{k}.csv"
     try:
+        problem = fuzzy_problem(sql)
+        if problem:
+            raise datalake.LakeError(problem)
         lake = datalake.lake_for(sql)
         if entry["source"] and entry["source"] != lake.connector.name:
             raise datalake.LakeError(f"source={entry['source']!r} is wrong: this query reads datasets of "
                                      f"{lake.connector.name}, so use source={lake.connector.name!r} (or leave it out).")
         started = time.monotonic()
-        sent = broker.send(STATE_DIR(), {"op": "sql", "sql": sql, "path": str(path)})
-        if sent is not None:                       # a broker is running: it holds the logins and runs the query
-            if not sent["ok"]:
-                raise datalake.LakeError(sent["error"])
-            cols, rows = sent["columns"], sent["rows"]
-        elif lake.connector.needs_login:
-            raise datalake.LakeError(f"{lake.connector.name} needs your sign-in: ask the analyst to start the broker "
-                                     "in their own terminal (python kit.py broker), then run again.")
+        earlier = None if record.get("fresh") else reusable(results.parent, sql)
+        if earlier:                     # step by step: an earlier step's query, unchanged, is not sent again
+            shutil.copyfile(results.parent / earlier["path"], path)
+            cols, rows = earlier["columns"], earlier["rows"]
+            entry["reused_from"] = earlier["run"]
         else:
-            cols, rows = lake.export(sql, path)
+            entry["sent"] = True          # past the kit's own checks: an error now is the server's
+            cols, rows = send(sql, path)
         entry.update(ok=True, source=lake.connector.name, path=f"results/{path.name}", rows=rows, columns=cols,
                      seconds=round(time.monotonic() - started, 2), fingerprint=_sha(path))
         reply = {"ok": True, "path": str(path)}
@@ -313,15 +431,72 @@ def _query(msg: dict, results: Path, n: int, k: int, record: dict) -> dict:
     return reply
 
 
+REUSE_S = 24 * 3600            # an earlier run's result of the same SQL is reused for this long (kit run --fresh: never)
+
+
+def reusable(run_dir: Path, sql: str) -> dict | None:
+    """The newest earlier run of this analysis that sent exactly this query and kept its result, if recent enough:
+    replaying the steps already done costs no query, so a step-by-step analysis never re-reads what it has."""
+    for path in sorted((run_dir / "history").glob("*.json"), reverse=True):
+        try:
+            old = json.loads(path.read_text())
+        except ValueError:
+            continue
+        age = time.time() - datetime.fromisoformat(old["started"]).timestamp()
+        if age > REUSE_S:
+            break
+        for q in old.get("queries", []):
+            if q.get("ok") and q["sql"].strip() == sql.strip() and (run_dir / q["path"]).is_file() \
+                    and _sha(run_dir / q["path"]) == q.get("fingerprint"):
+                return {**q, "run": q.get("reused_from") or old["run"]}
+    return None
+
+
+def send(sql: str, path: Path) -> tuple[list[str], int]:
+    """Run one checked SELECT and save it as CSV at `path`: through the broker when one is running (it holds the
+    sign-ins), else directly when the source needs none. Scripts' queries and `kit lookup` both come here."""
+    lake = datalake.lake_for(sql)
+    sent = broker.send(STATE_DIR(), {"op": "sql", "sql": sql, "path": str(path)})
+    if sent is not None:
+        if not sent["ok"]:
+            raise datalake.LakeError(sent["error"])
+        return sent["columns"], sent["rows"]
+    if lake.connector.needs_login:
+        raise datalake.LakeError(f"{lake.connector.name} needs your sign-in: ask the analyst to start the broker "
+                                 "in their own terminal (python kit.py broker), then run again.")
+    return lake.export(sql, path)
+
+
+def fuzzy_problem(sql: str) -> str | None:
+    """Matching names inside an analysis query (LIKE, ILIKE, regular expressions, LOWER(col) = ...) hides which rows
+    were picked, and on a real lake makes a slow query slower. Names are settled before the script, with
+    `kit lookup` and the analyst; the script filters on the exact values they confirmed."""
+    import sqlglot
+    from sqlglot import exp
+    try:
+        tree = sqlglot.parse_one(sql)
+    except sqlglot.errors.ParseError:
+        return None                                # the SQL guard reports what is wrong with it
+    kinds = [k for k in (getattr(exp, n, None) for n in ("Like", "ILike", "RegexpLike", "RegexpILike", "SimilarTo"))
+             if k]
+    found = [node.sql() for node in tree.find_all(*kinds)]
+    found += [node.sql() for node in tree.find_all(exp.EQ, exp.In)
+              if any(isinstance(side, (exp.Lower, exp.Upper)) for side in node.iter_expressions())]
+    if not found:
+        return None
+    return (f"this query matches names ({found[0]}). Settle names before the script: `kit.py find` and "
+            "`kit.py lookup <dataset> <column> <words>`, confirm with the analyst, then filter on the exact values "
+            "(= or IN).")
+
+
 def _keep_tables(answer: dict, results: Path) -> dict:
     """The answer's tables as CSV files beside the results; the record keeps their paths."""
-    saved, shown = {}, {}
+    saved = {}
     for i, (title, text) in enumerate(answer.pop("tables").items(), 1):
         path = results / f"answer_{i}_{_slug(title)}.csv"
         path.write_text(text)
         saved[title] = f"results/{path.name}"
-        shown[title] = _table_markdown(path, saved[title])
-    answer["tables"], answer["shown"] = saved, shown
+    answer["tables"] = saved
     return answer
 
 
@@ -346,90 +521,89 @@ def _slug(text: str) -> str:
 
 # ---------------------------------------------------------------- the report
 
-def report(record: dict, answer_file: str | None = None) -> str:
+def report(record: dict, answer_file: str | None = None, how: str = "", charts: int = 0,
+           problems: list[str] = ()) -> str:
     """What the agent reads after a run: status, each cell, each query, the filled answer. The analyst's copy of
-    the answer is `answer_file` (answer.md): the chat message gives its text and points there for the tables."""
+    the answer is `answer_file` (answer.html): the chat message gives its text and points there; `how` opens it."""
     lines = [f"Run {record['run']} of {record['script']}: {record['status'].upper()} ({record['seconds']} s)"]
     for p in record.get("problems", []):
         lines.append(f"  ! {p}")
-    queries = {}
-    for q in record["queries"]:
-        queries.setdefault(q["cell"], []).append(q)
+    if record["cells"]:
+        lines += ["", "Cells:", "", markdown_table([[c["cell"], c["title"], c["line"], "ok" if c["ok"] else "FAILED"]
+                                                for c in record["cells"]]
+                                               + [[c["cell"], c["title"], c["line"], "not run"]
+                                                  for c in record.get("not_run", [])], ["Cell", "Title", "Line", "Result"])]
+    if record["queries"]:
+        lines += ["", "Queries:", "", markdown_table(
+            [[f"q{q['q']}", q["cell"], q.get("source") or "", q["rows"] if q["ok"] else None,
+              (f"{q['path']} (saved result of run {q['reused_from']}, not sent again)" if q.get("reused_from")
+               else q["path"]) if q["ok"] else f"{'failed' if q.get('sent') else 'refused'}: {q['error']}"]
+             for q in record["queries"]],
+            ["Query", "Cell", "Source", "Rows", "Result"])]
+        empty = [f"q{q['q']}" for q in record["queries"] if q["ok"] and not q["rows"]]
+        if empty:          # the usual sign of a name the data does not have ("Markets" for "Global Markets")
+            lines += ["", f"! {', '.join(empty)} returned no rows. Check each filter value the request named with "
+                      "`kit.py find` before anything else, and never report an empty result as a zero."]
     for cell in record["cells"]:
-        lines.append(f"\n[{cell['cell']}] {cell['title']} (line {cell['line']}): {'ok' if cell['ok'] else 'FAILED'}")
-        for q in queries.get(cell["cell"], []):
-            lines.append(f"  query q{q['q']} on {q.get('source')}: " +
-                         (f"{q['rows']:,} rows -> {q['path']}" if q["ok"] else f"refused: {q['error']}"))
+        if cell.get("unchanged") and cell["ok"]:
+            lines.append(f"\n[{cell['cell']}] {cell['title']}: unchanged since the last run; its queries' saved "
+                         "results were reused (nothing sent).")
+            continue
+        if cell["ok"] and not cell["values"] and not cell["stdout"].strip():
+            continue
+        lines.append(f"\n[{cell['cell']}] {cell['title']} (line {cell['line']}):")
         if not cell["ok"]:
             lines.append(f"  ! {cell['error']}")
+            for q in (q for q in record["queries"] if q["cell"] == cell["cell"] and not q["ok"]):
+                how = "the lake ran and rejected" if q.get("sent") else "the kit refused before sending"
+                lines += ["", f"q{q['q']} as the script built it ({how}):", "", "```sql", pretty(str(q["sql"])), "```"]
+        values = [(name, v) for name, v in cell["values"].items() if v["kind"] == "value"]
+        if values:
+            lines += ["", markdown_table([[name, v["value"] if isinstance(v["value"], (int, float, str, bool))
+                                          or v["value"] is None else repr(v["value"])] for name, v in values],
+                                        ["Variable", "Value"])]
         for name, v in cell["values"].items():
-            if v["kind"] == "value":
-                lines.append(f"  {name} = {v['value']!r}")
-            else:
-                lines.append(f"  {name}: {' x '.join(map(str, v['shape']))}")
-                lines += ["    " + row for row in v["head"].splitlines()[:REPORT_ROWS + 1]]
+            if v["kind"] != "value":
+                more = f", first {len(v['rows'])}" if len(v["rows"]) < v["shape"][0] else ""
+                lines += ["", f"{name} ({' x '.join(map(str, v['shape']))}{more}):", "",
+                          markdown_table(v["rows"], v["columns"])]
         if cell["stdout"].strip():
-            lines += ["  printed:"] + ["    " + row for row in cell["stdout"].strip().splitlines()[-REPORT_ROWS:]]
+            lines += ["printed:"] + ["    " + row for row in cell["stdout"].strip().splitlines()[-REPORT_ROWS:]]
     answer = record.get("answer")
     if answer:
         rule = "-" * 40
-        where = f"`{answer_file}`" if answer_file else "answer.md beside the script"
-        tables = f" and {len(answer['tables'])} table{'s' * (len(answer['tables']) != 1)}" if answer["tables"] else ""
+        where = f"`{answer_file}`" if answer_file else "answer.html beside the script"
+        counts = [(len(answer["tables"]), "table"), (charts, "chart")]
+        tables = "".join(f" and {n} {what}{'s' * (n != 1)}" for n, what in counts if n)
         lines += ["\nANSWER: send the analyst the message between the lines below, exactly as written, then the "
                   "next steps.", rule, "**[Workflow 4/5 · Answer]**", "", answer["text"], "",
-                  f"The full answer{tables}, with where each number comes from, is in {where}. Open it in VS Code's "
-                  "markdown preview (Ctrl+Shift+V; Cmd+Shift+V on a Mac) to see its tables.", rule]
+                  f"The full answer{tables}, each step with its queries, and where each number comes from: {where}. "
+                  + how, rule]
         if answer["bindings"]:
-            lines.append("Numbers: " + "; ".join(f"{{{b['field']}}} = {b['value']}" for b in answer["bindings"]))
-        lines += [f"Table: {title} -> {path}" for title, path in answer["tables"].items()]
+            lines += ["", "Numbers in the answer:", "", markdown_table([["{" + b["field"] + "}", b["value"]]
+                                                               for b in answer["bindings"]], ["Field", "Value"])]
+        if answer["tables"]:
+            lines += ["", "Answer tables:", "", markdown_table([[t, p] for t, p in answer["tables"].items()], ["Table", "File"])]
+        if problems:
+            lines += ["", f"Charts not drawn (the page was written without them; fix page.json, then the kit's "
+                      f"`page` command redraws it):"] + [f"  ! {p}" for p in problems]
+    elif record["status"] == "failed" and record["cells"]:
+        bad = next(c for c in record["cells"] if not c["ok"])
+        earlier = sum(1 for q in record["queries"] if q["ok"])       # all ran before the failure: all replay
+        lines.append(f"\nFAILED at [{bad['cell']}] {bad['title']}: fix that cell (for a query built from an earlier "
+                     "result, the SQL above shows the values it was given), check and run again."
+                     + (" The query that ran before it replays from its saved result, so it is not sent again." if earlier == 1
+                        else f" The {earlier} queries that ran before it replay from saved results, so nothing is sent again."
+                        if earlier else "")
+                     + (f" {len(record.get('not_run', []))} later cell(s) did not run." if record.get("not_run") else ""))
     elif record["status"] == "ran":
-        lines.append("\nNo answer yet: end the script with answer(...).")
-    return "\n".join(lines)
-
-
-ANSWER_ROWS = 20
-
-
-def _table_markdown(full: Path, path: str, limit: int = ANSWER_ROWS) -> str:
-    """An answer table as markdown for the analyst: the first `limit` rows, and where the full table is."""
-    import pandas as pd
-    try:
-        df = pd.read_csv(full)
-    except (OSError, ValueError) as e:
-        return f"(table not readable: {e})"
-    rows = [[None if pd.isna(v) else (v.item() if hasattr(v, "item") else v) for v in r]
-            for r in df.head(limit).itertuples(index=False)]
-    note = "" if len(df) <= limit else f"\n\nFirst {limit} of {len(df):,} rows; full table: `{path}`"
-    return markdown_table(rows, list(df.columns)) + note
-
-
-FILE_ROWS = 200     # answer.md holds more of each table than the chat message would
-
-
-def answer_markdown(record: dict, run_dir: Path, title: str, request: str, script: str) -> str:
-    """answer.md: the analyst's copy of the answer, as a document for a markdown preview. The text, each table,
-    then where every number comes from (its field in the script) and what the run read."""
-    answer = record["answer"]
-    queries = record["queries"]
-    done = [q for q in queries if q["ok"]]
-    read = [f"{len(done)} quer{'y' if len(done) == 1 else 'ies'} on "
-            f"{', '.join(sorted({q.get('source') or '?' for q in done}))} ({sum(q['rows'] for q in done):,} rows)"] \
-        if done else []
-    lines = [f"# Answer: {title}", "", "**[Workflow 4/5 · Answer]**", "",
-             markdown_table([["Request", request or "(not recorded)"], ["Script", f"`{script}`, run {record['run']}"],
-                             ["Run at", record["started"].replace("T", " ")],
-                             ["Read", ", ".join(read) or "no queries"]], ["Item", "Value"]),
-             "", "## Answer", "", answer["text"]]
-    for name, path in answer["tables"].items():
-        lines += ["", f"## {name}", "", _table_markdown(run_dir / path, path, FILE_ROWS)]
-    if answer["bindings"]:
-        lines += ["", "## Where each number comes from", "",
-                  "Each number in the answer is a variable of the script, filled in by the kit, not typed by the agent.",
-                  "", markdown_table([[f"`{b['field']}`", b["value"]] for b in answer["bindings"]], ["Field", "Value"])]
-    if queries:
-        lines += ["", "## Queries run", "", markdown_table(
-            [[q["q"], q.get("source") or "", q.get("rows") if q["ok"] else "refused",
-              f"`{q['path']}`" if q["ok"] else q.get("error", "")] for q in queries],
-            ["#", "Source", "Rows", "Result file"])]
-    lines += ["", f"The SQL of each query is in the script (`{script}`); this file is rewritten at every run.", ""]
+        waiting = [t for t in record.get("waiting", []) if t.lower() != "answer"]
+        if waiting:
+            lines.append(f"\nSTEP BY STEP: the written steps ran. Read the result above and decide the next step "
+                         f"from it (ask the analyst when it needs their choice). Then write {waiting[0]} (only "
+                         "that cell), check and run again: the steps already done replay from their saved "
+                         "results, so nothing is sent again.")
+        else:
+            lines.append("\nEvery step ran. Write the Answer cell (answer(...)), check and run again: the steps "
+                         "replay from their saved results.")
     return "\n".join(lines)

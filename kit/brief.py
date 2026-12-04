@@ -1,0 +1,113 @@
+"""`kit brief`: all the kit's documentation and the request's names, in one command (one click in Cline).
+
+Where every command and every file read needs the analyst's click, stage 1 and 2 used to cost five or more:
+status, skills, a skill file, describe, describe <dataset>, find, then a lookup per name. `brief` prints them in
+one go, in this order:
+
+1. setup (the `status` report: sources, sign-in, next steps);
+2. every skill, in full (steps, checks, output);
+3. every dataset, in full (`describe <dataset>` for each), and the glossaries (the connectors' and the analyst's);
+4. the request's names (`find`): the names the agent passes, plus the request's capitalised words and glossary words;
+5. optional lookups of dimension values (`--lookup`), which read names from the data.
+
+Without `--lookup` it reads no data. With it, the agent says so when it asks for the click.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from agent import connectors
+from agent.skills import list_skills
+
+from . import lookup as _lookup, names, status as _status
+
+FULL_DOCS = 3                     # datasets whose whole documentation is included
+COMMON = {"what", "how", "why", "show", "give", "list", "which", "the", "is", "are", "did", "does", "do", "please",
+          "can", "could", "and", "vs", "by", "for", "of", "in", "on", "at", "to", "from", "i", "we", "me", "my"}
+PERIOD = re.compile(r"^(FY\d{2,4}(Q[1-4]|H[12])?|Q[1-4]|H[12]|\d{4}(-\d{2}){0,2})$", re.I)   # dates: rule 01
+
+
+def request_names(request: str, workspace: Path | None) -> list[str]:
+    """Names in the request worth checking: runs of capitalised words or codes ("Global Markets", "CIB", "FY2025Q3")
+    and any glossary word it contains ("flash"). Sentence-initial question words are left out."""
+    found = []
+    for run in re.findall(r"(?:\b[A-Z][\w&.-]*(?:\s+(?:&\s+)?[A-Z][\w&.-]*)*)", request):
+        words = run.split()
+        while words and words[0].lower() in COMMON:
+            words = words[1:]
+        words = [w for w in words if not PERIOD.match(w.strip(".,"))]
+        if words:
+            found.append(" ".join(words))
+    text = f" {names.norm(request)} "
+    for alias in {n.alias for n in names.glossaries(workspace)}:
+        if f" {names.norm(alias)} " in text and alias.lower() not in (f.lower() for f in found):
+            found.append(alias)
+    seen, out = set(), []
+    for f in found:
+        if names.norm(f) and names.norm(f) not in seen:
+            seen.add(names.norm(f))
+            out.append(f)
+    return out
+
+
+def matching_skills(request: str) -> list[str]:
+    words = set(names._words(request)) - COMMON
+    scored = sorted(((len(words & set(names._words(f"{s.name} {s.description} {s.when_to_use}"))), s.name)
+                     for s in list_skills()), reverse=True)
+    return [name for score, name in scored if score >= 2][:2]
+
+
+SPEC = "DATASET.COLUMN=WORD,WORD, or DATASET.COLUMN@LEVEL=VALUE for the block under a known node"
+
+
+def parse_lookup(spec: str) -> tuple[str, str, list[str], tuple[str, str] | None]:
+    """`sales.product=fx forwards,loans` -> (dataset, column, words, None);
+    `sales.product@division=Markets` -> (dataset, column, [], ("division", "Markets")): the block under a node;
+    `sales.product@division=Markets=fx` -> both: words matched inside that block."""
+    m = re.match(r"\s*([\w.]+)\.(\w+)\s*(?:@\s*(\w+)\s*=\s*([^=]+?))?\s*(?:=\s*(.*))?$", spec)
+    if not m:
+        raise ValueError(f"--lookup {spec!r}: write {SPEC}.")
+    under = (m.group(3), m.group(4).strip()) if m.group(3) else None
+    return m.group(1), m.group(2), [w.strip() for w in (m.group(5) or "").split(",") if w.strip()], under
+
+
+def brief(request: str, extra_names: list[str], lookups: list[str], runs: Path, state: Path, command: str,
+          table, describe, skills, log=None) -> str:
+    workspace = runs.parent
+    specs = [parse_lookup(s) for s in lookups]               # a mistyped spec fails before anything is read
+    out = ["KIT BRIEF: setup, skills, datasets and the request's names in one command. Do not run status, skills, "
+           "describe or find separately for this request: everything they print is here.", "",
+           "## 1. Setup", "", _status.report(runs, state, command)]
+    from agent import config
+    fits = matching_skills(request)
+    out += ["", "## 2. Skills (all of them, in full: no skill file needs opening)", "", skills(),
+            f"\nSkills whose words match the request: {', '.join(fits)}." if fits else ""]
+    for path in sorted(config.SKILLS_DIR.glob("*.md")):
+        if not path.name.startswith("_"):
+            out += ["", f"### Skill {path.stem}", "", path.read_text(encoding="utf-8").split("---", 2)[-1].strip()]
+    out += ["", "## 3. Datasets and glossaries (all of them, in full)", "", describe(None)]
+    for name in sorted(connectors.datasets()):
+        out += ["", describe(name)]
+    for where, path in names.glossary_files(workspace):
+        out += ["", f"### Glossary ({where})", "", path.read_text(encoding="utf-8").strip()]
+    terms = list(dict.fromkeys(extra_names + request_names(request, workspace)))
+    out += ["", "## 4. Names in the request (documentation and glossaries; no data read)", ""]
+    results = names.find(terms, workspace) if terms else []
+    for r in results if log else []:
+        log(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
+            r["hits"][0]["how"] if r["hits"] else "")
+    out.append(names.report(results, table) if terms else
+               "(no names to check: pass them with --names if the request has any)")
+    if specs:
+        out += ["", "## 5. Lookups (names read from the data)"]
+        for dataset, column, words, under in specs:
+            try:
+                out += ["", f"### {dataset}.{column}", "", _lookup.report(dataset, column, words, state, table,
+                                                                         under=under, log=log)]
+            except (ValueError, OSError) as e:
+                out += ["", f"### {dataset}.{column}", "", f"! {e}"]
+    out += ["", "NEXT: agree the request from this brief (rule 01, stage 2). If a name is still ASK or NOT FOUND and "
+            "is a member of a dimension, one more brief with every lookup at once: "
+            f"`{command} brief \"<request>\" --lookup {SPEC.split(', or')[0]} ...`."]
+    return "\n".join(line for line in out if line is not None)

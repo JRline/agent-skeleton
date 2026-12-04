@@ -2,6 +2,7 @@
 name: desk_risk
 description: Daily VaR, stressed VaR and expected shortfall of DemoBank's trading desks, in JPY millions.
 required_filters: `metric` (or GROUP BY).
+dimensions: risk_class > desk_code; metric
 ---
 ### Grain and keys
 - One row per `as_of_date` x `desk_code` x `metric`; one value column, `value` (JPY millions).

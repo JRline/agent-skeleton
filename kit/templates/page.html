@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<!-- The analysis kit's page template (kit/pages.py fills its three slots: title, mark, body). Self-contained: no
+     external fonts, scripts or styles, so a page opens offline and can be mailed. Material Design look: app bar,
+     cards, data tables, chips, expansion panels; light and dark. The one script copies a table for Excel. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+:root {
+  --primary: #1a73e8; --on-primary: #fff; --surface: #fff; --background: #f1f3f4; --ink: #202124;
+  --muted: #5f6368; --line: #dadce0; --row-hover: #f8f9fa; --header: #f8f9fa; --code: #f1f3f4;
+  --ok: #188038; --bad: #d93025; --chip: #e8f0fe; --chip-ink: #174ea6;
+  --shadow: 0 1px 2px rgba(60,64,67,.3), 0 1px 3px 1px rgba(60,64,67,.15);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --primary: #8ab4f8; --on-primary: #202124; --surface: #2d2e31; --background: #202124; --ink: #e8eaed;
+          --muted: #9aa0a6; --line: #5f6368; --row-hover: #35363a; --header: #35363a; --code: #35363a;
+          --ok: #81c995; --bad: #f28b82; --chip: #394457; --chip-ink: #d2e3fc;
+          --shadow: 0 1px 3px rgba(0,0,0,.6); color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--ink);
+       font: 14px/1.5 Roboto, "Segoe UI", system-ui, -apple-system, sans-serif; }
+.app-bar { background: var(--primary); color: var(--on-primary); padding: 16px 24px; box-shadow: var(--shadow); }
+.app-bar h1 { margin: 0; font-size: 22px; font-weight: 400; }
+.app-bar .chip { background: rgba(255,255,255,.2); color: inherit; margin-top: 6px; }
+main { max-width: 1120px; margin: 0 auto; padding: 16px 16px 48px; }
+.card { background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); padding: 16px 20px; margin: 16px 0; }
+.card > h2 { margin: 0 0 8px; font-size: 18px; font-weight: 500; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.card-head h2, .card-head h3 { min-width: 240px; }
+.card-head h2, .card-head h3 { margin: 0; flex: 1; font-size: 16px; font-weight: 500; }
+.chip { display: inline-block; padding: 2px 12px; border-radius: 16px; background: var(--chip); color: var(--chip-ink);
+        font-size: 12px; font-weight: 500; }
+.status-ok { background: transparent; color: var(--ok); border: 1px solid var(--ok); }
+.status-bad { background: transparent; color: var(--bad); border: 1px solid var(--bad); }
+.muted { color: var(--muted); } .bad { color: var(--bad); font-weight: 500; }
+.answer { font-size: 18px; line-height: 1.55; white-space: pre-wrap; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; }
+.button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 16px;
+          border: 1px solid var(--line); background: var(--surface); color: var(--primary); font: 500 13px inherit;
+          font-family: inherit; cursor: pointer; text-decoration: none; }
+.button:hover { background: var(--row-hover); }
+.button svg { width: 16px; height: 16px; fill: currentColor; }
+.table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--line); border-radius: 4px; }
+table.data { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.data th { position: sticky; top: 0; background: var(--header); color: var(--muted); font-weight: 500;
+                text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.data td { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.data tr:hover td { background: var(--row-hover); }
+table.data .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+details { border-top: 1px solid var(--line); }
+details:last-child { border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; padding: 10px 4px; font-weight: 500; list-style: none; display: flex; gap: 8px; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+details[open] > summary::before { transform: rotate(90deg); }
+details > .panel { padding: 0 4px 12px 22px; }
+pre { background: var(--code); padding: 10px 12px; border-radius: 4px; overflow-x: auto; font-size: 12.5px;
+      font-family: "Roboto Mono", Consolas, Menlo, monospace; margin: 8px 0; }
+.code { font: 500 28px "Roboto Mono", Consolas, Menlo, monospace; letter-spacing: .12em; color: var(--primary); }
+.step-title { font-weight: 500; }
+.chart-wrap { overflow-x: auto; }   /* a narrow window scrolls the chart instead of shrinking its text */
+svg.chart { width: 100%; min-width: 600px; height: auto; display: block; }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .zero { stroke: var(--muted); stroke-width: 1.2; }
+svg.chart .muted { fill: var(--muted); } svg.chart .ink { fill: var(--ink); }
+svg.chart .mark:hover { opacity: .8; }
+ul.checks { margin: 0; padding-left: 20px; } ul.checks li { margin: 4px 0; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff;
+         padding: 10px 16px; border-radius: 4px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast.show { opacity: 1; }
+@media print { .button, .toast { display: none; } .card { box-shadow: none; border: 1px solid #ccc; }
+               details > .panel { display: block; } .table-wrap { max-height: none; } }
+</style>
+</head>
+<body>
+<header class="app-bar"><h1>{{title}}</h1><span class="chip">{{mark}}</span></header>
+<main>
+{{body}}
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+// Copy a table for Excel or Word: tab-separated text with raw numbers (data-v), plus the table as HTML.
+(function () {
+  function tsv(table) {
+    return Array.from(table.rows).map(function (row) {
+      return Array.from(row.cells).map(function (cell) {
+        // textContent, not innerText: a table inside a folded panel is hidden, and innerText of hidden cells is empty
+        var v = cell.hasAttribute("data-v") ? cell.getAttribute("data-v") : cell.textContent;
+        return v.replace(/[\t\r\n]+/g, " ").trim();
+      }).join("\t");
+    }).join("\n");
+  }
+  function toast(text) {
+    var t = document.getElementById("toast");
+    t.textContent = text; t.classList.add("show");
+    setTimeout(function () { t.classList.remove("show"); }, 1600);
+  }
+  function fallback(text) {
+    var area = document.createElement("textarea");
+    area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+    document.body.appendChild(area); area.select();
+    var ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  }
+  window.kitTableText = tsv;
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-copy]");
+    if (!button) return;
+    var table = document.getElementById(button.getAttribute("data-copy"));
+    var text = tsv(table), rows = table.rows.length - 1;
+    var html = "<table>" + table.innerHTML + "</table>";
+    var done = function () { toast("Copied " + rows + " rows: paste into Excel or Word"); };
+    var fail = function () { if (fallback(text)) { done(); } else { toast("Copy failed: select the table and copy"); } };
+    if (navigator.clipboard && window.ClipboardItem) {
+      navigator.clipboard.write([new ClipboardItem({
+        "text/plain": new Blob([text], {type: "text/plain"}),
+        "text/html": new Blob([html], {type: "text/html"})
+      })]).then(done, fail);
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(done, fail);
+    } else {
+      fail();
+    }
+  });
+})();
+</script>
+</body>
+</html>

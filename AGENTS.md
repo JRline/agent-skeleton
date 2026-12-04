@@ -13,7 +13,7 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 
 | When | Read |
 |---|---|
-| Every task | `AGENTS.md` (this file) |
+| Every task | `AGENTS.md` (this file), then `CHANGELOG.md` (its latest sections: what changed since the docs were written) |
 | Any change to the kit (`kit/`, `agent/`) | `docs/agent_kit.md`, the section for the module you change |
 | Setup, deployment or anything an analyst does | `docs/deploy_kit.md` |
 | A working rule the workspace agent follows | every file in `content/rules/`: `01-role.md`, `02-setup.md`, `03-script.md`, `04-evidence.md`, `05-feedback.md`, `06-next-steps.md` |
@@ -45,14 +45,25 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 - **The script is the analysis.** The agent never runs queries or analysis code outside `kit run`. A script uses
   `run_sql(sql, source)`, `read_input(name)`, pandas and numpy, and ends with one `answer()` call.
 - **Approval before data, after the checks** (the LangGraph agent's order): `kit check` runs every check without
-  touching data and writes the plan to `plan.md` beside the script (steps, each query, each input file, a plan code)
+  touching data and writes the plan to `plan.html` beside the script (steps, each query, each input file, a plan code)
   with a short chat message pointing to it; `kit run`
   runs only a script whose current text passed `check` (`checked.json`), and only with `--plan <code>`, the code the
   analyst sends back to approve that plan.
+- **The script's layout is enforced.** `kit check` refuses a script that drops the layout `kit new` wrote
+  (`runner.check_layout`). Each run that answers writes `analysis_standalone.py` (`kit/standalone.py`), which anyone
+  can run without the kit; it asks for the sign-in with getpass.
+- **Names come from the data, settled before the script.** The analyst's words for entities, divisions, regions,
+  measures go through `kit find` (`kit/names.py`: glossaries plus documentation), then `kit lookup` for dimension
+  members (`kit/lookup.py`: the real values, one query the kit writes), then the analyst; never mapped by the agent
+  and never matched inside analysis SQL (`runner.fuzzy_problem` refuses LIKE and the like). `kit check` enforces it
+  (`kit/settle.py`): filter values must be known, open words answered in the docstring's `Names:` lines, and no
+  query may pull a dataset at full granularity (rows estimated from the dictionary lookups).
 - **Replies are marked and readable.** Every agent reply starts with `**[Workflow N/5 · stage]**` or
   `**[Ad hoc · outside the workflow]**` (`content/rules/01-role.md`); each approval says what to check. The plan and the
-  answer are separate markdown files beside the script (`plan.md` from `kit check`, `answer.md` from `kit run`) with
-  tables and SQL blocks, which the analyst opens in VS Code's markdown preview; chat panes and terminals do not
+  answer are self-contained HTML pages beside the script (`plan.html` from `kit check`, `answer.html` from `kit run`,
+  `kit/pages.py`): each major step visible, its queries folded under it; the analyst opens them in a browser. Charts
+  live in `page.json` beside the script, never in the analysis script; `kit page` redraws the answer page. Chat
+  panes and terminals do not
   all render tables, so the chat messages stay short and point to the files. Verbs that touch no data may run without asking; `kit run` and script edits always
   need the analyst's approval (`kit/hosts.py` `SAFE_VERBS`, `content/rules/01-role.md`).
 - Model-written code runs only through `kit run`: the static check (`pysandbox.check_code` on every cell), the SQL
@@ -109,6 +120,9 @@ Synthetic local data comes from the connector's optional `sample.py` (git-ignore
 - No new abstraction layers or frameworks. Prefer plain functions and dicts (records must stay JSON-serialisable).
   The agreed exception is the connector loader (`agent/connectors/`).
 - Keep diffs focused on the task. Do not reformat unrelated code.
+- **Log every change in `CHANGELOG.md`**, under Unreleased, in the same commit: what changed (module or file), why,
+  and what another agent or the kit's administrator must do or know (re-run `kit init`, a renamed file, a new
+  refusal). Other agents read it to track the kit; a change missing from it is a change they cannot see.
 
 ---
 
@@ -124,7 +138,7 @@ Synthetic local data comes from the connector's optional `sample.py` (git-ignore
   (docs/agent_kit.md §9); bring a module back from `langgraph-prototype` only when a stage needs it.
 
 ## Status (2026-12-03)
-- Built: `kit status / new / check / run / describe / skills / broker / init`; the answer template with `field_allowed`; the login
+- Built: `kit status / brief / new / check / run / page / describe / find / lookup / skills / broker / init`; a Cline-only rule (`content/host_rules/cline.md`) for fewer clicks; the answer template with `field_allowed`; the login
   broker; host adapters for Cline and Claude Code (`kit/hosts.py`, rules in `content/rules/`, skills rendered from
   `extensions/skills/`). All unit tests pass (`tests/test_kit.py` and the data-access tests).
 - A Claude Code dry run (Haiku) answered a golden task. Cline has not been tried end to end yet.

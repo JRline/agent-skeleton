@@ -147,14 +147,41 @@ def _shown(name, value) -> bool:
 
 
 def _preview(value) -> dict:
-    if isinstance(value, pd.DataFrame):
-        return {"kind": "table", "shape": list(value.shape), "columns": [str(c) for c in value.columns],
-                "head": value.head(PREVIEW_ROWS).to_string(max_colwidth=40)}
+    """A value as the report shows it. Tables come as columns and rows (plain JSON values, the index as a column
+    when it carries labels), so the runner prints them as markdown tables the chat renders."""
     if isinstance(value, pd.Series):
-        return {"kind": "series", "shape": [len(value)], "head": value.head(PREVIEW_ROWS).to_string()}
+        named = value.rename_axis(value.index.name or "item")
+        columns, rows = _rows(named.to_frame(name=value.name if isinstance(value.name, str) else "value"))
+        return {"kind": "series", "shape": [len(value)], "columns": columns, "rows": rows}
+    if isinstance(value, pd.DataFrame):
+        columns, rows = _rows(value)
+        return {"kind": "table", "shape": list(value.shape), "columns": columns, "rows": rows}
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
         value = str(value)
     return {"kind": "value", "value": value.item() if isinstance(value, np.generic) else value}
+
+
+def _rows(table: pd.DataFrame) -> tuple[list[str], list[list]]:
+    if not isinstance(table.index, pd.RangeIndex):
+        table = table.reset_index()
+    head = table.head(PREVIEW_ROWS)
+    return [str(c) for c in head.columns], [[_plain(v) for v in r] for r in head.itertuples(index=False)]
+
+
+def _plain(v):
+    """A cell as a JSON value: numbers stay numbers (the table right-aligns them), the rest is short text."""
+    if isinstance(v, np.generic):
+        v = v.item()
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(v, float) and math.isinf(v):
+        return str(v)
+    if isinstance(v, (bool, int, float)):
+        return v
+    return str(v)[:40]
 
 
 def _csv(table) -> str:

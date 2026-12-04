@@ -15,6 +15,7 @@ from agent import config, connectors
 from agent.skills import list_skills
 
 from . import broker
+from .runner import markdown_table
 
 READY, ANALYST, ADMIN = "ready", "needs the analyst", "needs the kit's administrator"
 
@@ -63,16 +64,14 @@ def report(runs: Path, state: Path, command: str) -> str:
         lines.append(f"Tip (no action needed): the kit's Python environment ({sys.prefix}) is inside the kit's "
                      "folder. It works there; if that folder is on a shared drive and commands feel slow, an "
                      "environment on this computer's local drive is faster (docs/deploy_kit.md step 3).")
-    lines += ["", "Data sources:"]
-    for name, c in conns.items():
-        state_, note = states[name]
-        lines.append(f"- {name} [{c.kind}]: {state_.upper()}: {note}. Datasets: {', '.join(sorted(c.datasets)) or 'none'}")
-    if not conns:
-        lines.append("- (none)")
+    lines += ["", "Data sources:", "", markdown_table(
+        [[name, c.kind, states[name][0].upper(), states[name][1], ", ".join(sorted(c.datasets)) or "none"]
+         for name, c in conns.items()], ["Source", "Kind", "State", "Note", "Datasets"]) if conns else "(none)"]
     lines += [f"! {e}" for e in connectors.ERRORS]
-    lines += ["", "Skills: " + (", ".join(s.name for s in skills) or "(none)"),
-              f"Input files ({config.inputs_dir()}): " + (", ".join(inputs) or "(none)"),
-              "Recent analyses: " + ("; ".join(f"{f} ({s})" for f, s in recent) or "(none)")]
+    lines += ["", markdown_table([["Skills", ", ".join(s.name for s in skills) or "(none)"],
+                                  [f"Input files ({config.inputs_dir()})", ", ".join(inputs) or "(none)"],
+                                  ["Recent analyses", "; ".join(f"{f} ({s})" for f, s in recent) or "(none)"]],
+                                 ["What", "Found"])]
 
     usable = [n for n, (s, _) in states.items() if s == READY]
     admin = [f"{n}: {note}" for n, (s, note) in states.items() if s == ADMIN] + list(connectors.ERRORS)

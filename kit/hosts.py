@@ -16,8 +16,11 @@ from pathlib import Path
 from agent import config
 from agent.connectors import parse_front_matter
 
+from . import private_folder
+
 KIT_ROOT = Path(__file__).resolve().parent.parent
 RULES_DIR = KIT_ROOT / "content" / "rules"
+HOST_RULES = KIT_ROOT / "content" / "host_rules"     # one host's extra rule (e.g. Cline: fewer clicks), last
 HOSTS = ("cline", "claude")
 RULE_DIRS = {"cline": (".clinerules", ".clinerules/workflows/{name}.md"),       # where each host's files go
              "claude": ("kit-rules", ".claude/skills/{name}/SKILL.md")}
@@ -48,17 +51,26 @@ sys.exit(cli.main())
 
 # Claude Code: the verbs that touch no data run without asking; `kit run` (reads data) and edits to the script ask,
 # as the LangGraph agent asked before each query and code run. Ways round the script are denied outright.
-SAFE_VERBS = ("status", "skills", "describe", "check", "new")
+SAFE_VERBS = ("status", "skills", "describe", "find", "check", "new", "page")
 CLAUDE_SETTINGS = {
     "permissions": {
         "allow": [f"Bash({py} kit.py {verb}:*)" for py in ("python", "python3") for verb in SAFE_VERBS],
         "deny": ["Read(./runs/*/results/**)", "Read(./.kit/**)", "Edit(./kit.py)", "Edit(./kit-rules/**)",
-                 "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)", "Edit(./runs/*/plan.md)",
-                 "Edit(./runs/*/answer.md)", "Bash(sqlite3:*)"]
+                 "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)", "Edit(./runs/*/plan.html)",
+                 "Edit(./runs/*/answer.html)", "Bash(sqlite3:*)"]
                 + [f"Bash({py} {what}:*)" for py in ("python", "python3")
                    for what in ("kit.py broker", "kit.py signin-test", "-c", "runs/")],
     }
 }
+
+
+GLOSSARY_START = """# Your words for things in the data
+
+`kit.py find` reads this file. One line per meaning the analyst confirmed: their words (comma-separated), a colon,
+and what they mean in the data. The agent adds a line only after the analyst agrees.
+
+- Example term, its other spelling: division = Name As In The Data
+"""
 
 
 def init(host: str, folder: str | Path) -> list[str]:
@@ -66,14 +78,19 @@ def init(host: str, folder: str | Path) -> list[str]:
     if host not in HOSTS:
         raise ValueError(f"Unknown host: {host}. Use one of: {', '.join(HOSTS)}.")
     root = Path(folder).expanduser().resolve()
-    if root == KIT_ROOT or KIT_ROOT in root.parents:
-        raise ValueError("Make the workspace outside the kit's own folder, so its rules don't mix with the kit's.")
+    if root == KIT_ROOT:
+        raise ValueError("Make the workspace a folder of its own (e.g. `workspace` inside the kit's folder): the kit's "
+                         "own folder has its own AGENTS.md and rules, which the workspace's would overwrite.")
+    inside_kit = KIT_ROOT in root.parents
     command = python_command() + " kit.py"
     here = lambda text: text.replace("python kit.py", command)     # the command that works on this machine
     files = {"kit.py": LAUNCHER.format(kit=str(KIT_ROOT), python=sys.executable, command=command)}
     rules_dir, skill_path = RULE_DIRS[host]
     rules = {f"{rules_dir}/{p.name}": with_paths(here(p.read_text()), rules_dir)
              for p in sorted(RULES_DIR.glob("*.md"))}
+    extra = HOST_RULES / f"{host}.md"
+    if extra.is_file():
+        rules[f"{rules_dir}/07-{host}.md"] = with_paths(here(extra.read_text()), rules_dir)
     sources = {p.stem: p.read_text() for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")}
     skills = {skill_path.format(name=name): here(skill_text(text, name, front_matter=host == "claude"))
               for name, text in sources.items()}
@@ -86,7 +103,13 @@ def init(host: str, folder: str | Path) -> list[str]:
         files["CLAUDE.md"] = "# Analysis workspace (written by kit init)\n\n" + "\n".join(
             f"@{rel}" for rel in ["AGENTS.md", *rules]) + "\n"
         files[".claude/settings.json"] = json.dumps(CLAUDE_SETTINGS, indent=2) + "\n"
-    (root / "runs").mkdir(parents=True, exist_ok=True)
+    private_folder(root / "runs")                 # analyses and results: never in git
+    private_folder(root / ".kit")
+    if inside_kit:                                # a workspace inside the kit's project: none of it goes into the
+        private_folder(root)                      # kit's repository (generated files, the analyst's glossary, inputs)
+    glossary = root / "glossary.md"           # the analyst's own words: kept across `kit init`, never overwritten
+    if not glossary.exists():
+        glossary.write_text(GLOSSARY_START)
     remove_stale(root, set(files))
     for rel, text in files.items():
         path = root / rel

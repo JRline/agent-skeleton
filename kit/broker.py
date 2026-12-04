@@ -21,6 +21,8 @@ from pathlib import Path
 
 from agent import credentials, datalake
 
+from . import private_folder
+
 
 def address_file(state: Path) -> Path:
     return state / "broker.json"
@@ -112,7 +114,7 @@ def serve(state: Path, runs: Path, ask=input, ask_secret=getpass.getpass, stop=l
     relogin = lambda name: sign_in(name, ask, ask_secret)
     key = secrets.token_bytes(32)
     with Listener(("127.0.0.1", 0), authkey=key) as listener:
-        state.mkdir(parents=True, exist_ok=True)
+        private_folder(state)
         path = address_file(state)
         path.write_text(json.dumps({"port": listener.address[1], "key": key.hex(), "pid": os.getpid()}))
         path.chmod(0o600)

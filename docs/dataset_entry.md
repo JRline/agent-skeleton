@@ -23,6 +23,8 @@ description: <One sentence: what one row holds, for which entity, in which unit.
 partition_column: <partition column, if the dataset is partitioned>
 required_filters: `<column>`, `<column>` or `<column>`, `<column>` (or GROUP BY), ...
 default_filters: <column> = '<value>' AND <column> = '<value>' ...
+dimensions: <top level> > <level> > <leaf name> > <leaf key>; <other hierarchy> > ...; <single dimension>
+dictionary: <a small dimension view holding the same columns, if the server has one>
 ---
 ### Grain and keys
 - Partitioned by <what> in `<partition column>`. Always filter on it.
@@ -40,6 +42,15 @@ default_filters: <column> = '<value>' AND <column> = '<value>' ...
 - Units, and the grain at which limits or targets are set (compare at that grain).
 - Anything not in the dataset (and where it is instead).
 ```
+
+`dimensions` are the columns whose values analysts name in their own words (divisions, products, desks, regions,
+approaches), each hierarchy top first. `kit.py lookup <dataset> <column> <words>` reads the distinct values of a
+column's path (e.g. `division, business_line, product`) with the default filters, so the agent can settle a name
+before writing the analysis. On a large dataset set `dictionary` to a dimension view with the same columns (and
+its own dataset file): the lookup reads that instead of the fact table. `kit.py find` and the connector's
+`glossary.md` cover the names that are documented; `lookup` covers the rest. `kit check` uses the lookups to
+size each query (whole-table pulls at full granularity are refused) and accepts a dimension filter only on a value
+it has seen, so list the small levels' values in the documentation with backticks on the column's line.
 
 ## Rules
 

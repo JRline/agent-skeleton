@@ -65,6 +65,15 @@ class Dataset:
     required: list[list[str]] = field(default_factory=list)
     defaults: str = ""
     body: str = ""                     # meaning, grain, filters, columns: what describe_dataset returns
+    dimensions: list[list[str]] = field(default_factory=list)   # hierarchies, top first: names to look up
+    dictionary: str = ""               # a dataset to look dimension values up in (a small dimension view)
+
+    def hierarchy(self, column: str) -> list[str]:
+        """The hierarchy a dimension column belongs to, from its top down to the column ([] if not a dimension)."""
+        for levels in self.dimensions:
+            if column.lower() in [c.lower() for c in levels]:
+                return levels[: [c.lower() for c in levels].index(column.lower()) + 1]
+        return []
 
     def doc(self, about: str = "") -> str:
         """The dataset's whole documentation, as the agent reads it."""
@@ -75,6 +84,10 @@ class Dataset:
                 for g in self.required) + ".")
         if self.defaults:
             head.append(f"Default filters: {self.defaults}.")
+        if self.dimensions:
+            head.append("Names to look up (`kit.py lookup " + self.name + " <column> <words>`): "
+                        + "; ".join(" > ".join(h) for h in self.dimensions)
+                        + (f", in {self.dictionary}" if self.dictionary else "") + ".")
         return "\n".join([*head, self.body.strip()] + ([f"Notes for every dataset of this connector: {about}"]
                                                         if about else []))
 
@@ -140,9 +153,15 @@ def _load(folder: Path) -> Connector:
         ds = Dataset(name=dmeta.get("name") or path.stem, connector=name, description=dmeta.get("description", ""),
                      partition_column=dmeta.get("partition_column", ""),
                      required=_required(dmeta.get("required_filters", "")),
-                     defaults=dmeta.get("default_filters", "").rstrip("."), body=body)
+                     defaults=dmeta.get("default_filters", "").rstrip("."), body=body,
+                     dimensions=_dimensions(dmeta.get("dimensions", "")), dictionary=dmeta.get("dictionary", ""))
         conn.datasets[ds.name] = ds
     return conn
+
+
+def _dimensions(text: str) -> list[list[str]]:
+    """`division > business_line > product; region_area > location`: hierarchies, top level first."""
+    return [[c.strip(" `") for c in h.split(">") if c.strip(" `")] for h in text.split(";") if h.strip()]
 
 
 def all_connectors() -> dict[str, Connector]:

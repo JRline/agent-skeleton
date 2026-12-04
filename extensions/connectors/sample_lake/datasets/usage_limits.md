@@ -4,6 +4,7 @@ description: Daily RWA and leverage exposure of DemoBank Group, usage and limits
 partition_column: partition_key
 required_filters: `partition_key`, `scenario` (or GROUP BY), `resource` (or GROUP BY), `version` (or GROUP BY), `method` (or GROUP BY), `entity` (or GROUP BY), `rule` (or GROUP BY), `currency` (or GROUP BY).
 default_filters: partition_key = 'FY2025' AND entity = 'DemoBank Group' AND rule = 'JFSA B3' AND currency = 'JPY' AND version = 'CLOSED' AND method = 'BOOKED'
+dimensions: book_total > division > business_line > product > product_id; region_global > region_area > location; resource > risk_type > component > component_code
 ---
 ### Grain and keys
 - Partitioned by fiscal year: `partition_key` = `FY2025` (the partition column). Always filter on `partition_key`: it is how the server reads only that year. describe_dataset lists the partitions that exist.

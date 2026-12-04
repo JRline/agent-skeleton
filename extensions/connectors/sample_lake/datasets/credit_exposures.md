@@ -4,6 +4,7 @@ description: Month-end credit risk RWA and EAD of DemoBank Group by credit portf
 partition_column: partition_key
 required_filters: `partition_key`, `entity` (or GROUP BY).
 default_filters: partition_key = 'FY2025' AND entity = 'DemoBank Group'
+dimensions: portfolio_code; approach; rating_grade
 ---
 ### Grain and keys
 - One row per `partition_key` x `as_of_date` x `entity` x `portfolio_code` x `approach` x `rating_grade`. Values:

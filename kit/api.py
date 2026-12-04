@@ -16,7 +16,8 @@ from pathlib import Path
 from agent import config, connectors
 from agent.skills import get_skill, list_skills
 
-from . import broker, runner, status as _status
+from . import private_folder
+from . import brief as _brief, broker, lookup as _lookup, names, settle, pages, runner, standalone, status as _status
 
 
 RUNS_DIR: Path | None = None    # set by a workspace's kit.py (kit init), so analyses live in that workspace
@@ -50,27 +51,25 @@ def new(title: str, skill: str | None = None, request: str = "") -> dict:
     if skill and found is None:
         raise ValueError(f"Unknown skill: {skill}.")
     slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:40] or "analysis"
-    folder = runs_dir() / f"{datetime.now():%Y%m%d-%H%M%S}-{slug}"
-    folder.mkdir(parents=True)
+    base = private_folder(runs_dir()) / f"{datetime.now():%Y%m%d-%H%M%S}-{slug}"
+    folder = next(f for f in (base, *(base.with_name(f"{base.name}-{n}") for n in range(2, 1000))) if not f.exists())
+    folder.mkdir(parents=True)                 # two analyses started in the same second get -2, -3, ...
     script = folder / "analysis.py"
-    script.write_text(scaffold(title, found, request))
+    script.write_text(scaffold(title, found, request, settle.names_lines(settle.pending(state_dir()))))
     return {"script": str(script), "folder": str(folder)}
 
 
 def standalone_note() -> str:
-    """Commented lines in every script's Setup cell: how a person re-runs the script by hand, with no agent and no
-    broker. Uncommented, the line makes the kit importable; `run_sql` then asks for the user ID and password with
-    getpass at the first query that needs a sign-in (kit/script.py) and keeps them in memory for that run only."""
-    kit_dir = Path(__file__).resolve().parent.parent
-    return ("# To re-run this script yourself, without the agent or the broker: uncomment the next line, then run\n"
-            f'#     "{sys.executable}" <path to this file>\n'
-            "# It asks for your user ID and password (getpass) at the first query that needs them and stores nothing.\n"
-            "# Comment the line out again before the agent checks or runs the script.\n"
-            f'# {runner.STANDALONE}r"{kit_dir}")\n')
+    """The Setup cell's pointer to the copy anyone can run without the kit (kit/standalone.py)."""
+    return (f"# To run this analysis without the agent or the kit (or to share it), use {standalone.FILE}: each run\n"
+            "# that answers writes it beside this file. It asks for your user ID and password itself.\n")
 
 
-def scaffold(title: str, skill=None, request: str = "") -> str:
+def scaffold(title: str, skill=None, request: str = "", names_lines: list[str] | None = None) -> str:
     head = [title] + ([f"Request: {request}"] if request else []) + ([f"Skill: {skill.name}"] if skill else [])
+    if names_lines:          # the analyst's words and what each became (kit/settle.py); `?` lines are still open
+        head += [f"{settle.HEADING} (each of the analyst's words and the data name it became; check refuses a `?`):",
+                 *names_lines]
     parts = ['"""' + "\n".join(head) + '\n"""',
              "# %% Setup (written by kit new; do not edit)\n" + standalone_note() +
              "from kit.script import run_sql, read_input, answer"]
@@ -85,12 +84,12 @@ def scaffold(title: str, skill=None, request: str = "") -> str:
 
 RULE = "-" * 40               # brackets the text the agent sends the analyst as written
 MARK_APPROVE = "**[Workflow 3/5 · Script: approve the queries]**"
-CHECKLIST = ["- The dates or period in the filters are the ones you asked about (and the fiscal year holds them).",
+CHECKLIST = ["- Your words became the data names you meant (the table at the top).",
+             "- The dates or period in the filters are the ones you asked about (and the fiscal year holds them).",
              "- The slice (entity, division, ...) and the measure are the ones you mean.",
              "- The dataset's required business filters are there (see `kit describe <dataset>`).",
              "- The steps compute what you asked, in that order."]
-PLAN_FILE, ANSWER_FILE = "plan.md", "answer.md"   # beside the script: what the analyst opens in a preview
-OPEN_PREVIEW = "Open it in VS Code's markdown preview (Ctrl+Shift+V; Cmd+Shift+V on a Mac) to see its tables."
+PLAN_FILE, ANSWER_FILE = pages.PLAN, pages.ANSWER   # beside the script: the pages the analyst opens in a browser
 CHECKED = "checked.json"     # beside the script: the fingerprint of the version that last passed `kit check`
 
 
@@ -98,11 +97,18 @@ def check(script: str) -> dict:
     """Check a script without running it or touching any data: the code check and every query's SQL check, then
     the plan the analyst approves (each query with its source, each input file). The order is the LangGraph
     agent's: a problem goes back to the agent first, and the analyst only approves a script that passed.
-    The plan goes to plan.md beside the script, a document the analyst reads in a markdown preview (tables and
-    SQL blocks render there, not in every chat pane); the chat message only points to it."""
+    The plan goes to plan.html beside the script, a page the analyst reads in a browser (steps, with each query's
+    SQL and filters folded under it); the chat message only points to it."""
     path = Path(script).resolve()
     text = path.read_text()
-    problems = runner.check_script(text)
+    problems = runner.check_script(text) + runner.check_layout(text, _skill_steps(text))
+    if not problems:         # names settled before the query: known values only (A), no open words (B)
+        known = settle.known_values(state_dir(), runs_dir().parent)
+        problems += [f"line {s['line']}: {p}" for s in runner.plan(text) if s["op"] == "run_sql" and s["literal"]
+                     for p in settle.value_problems(s["text"], known) + settle.size_problems(s["text"], state_dir())]
+        problems += [f"line {s['line']}: {p}" for s in runner.plan(text) if s.get("template")   # values typed into
+                     for p in settle.value_problems(runner.parsable(s["template"]), known)]      # a built query
+        problems += settle.open_problems(text, state_dir())
     rel = _display(path)
     if problems:
         (path.parent / CHECKED).unlink(missing_ok=True)
@@ -110,80 +116,66 @@ def check(script: str) -> dict:
                  "Fix these cells and check again. Do not ask the analyst to run a script that failed its check."]
         return {"ok": False, "problems": problems, "report": "\n".join(lines)}
     steps = runner.plan(text)
+    settle.claim(text, state_dir(), rel)
     code = runner.sha(text)[:6]
     (path.parent / CHECKED).write_text(json.dumps({"sha": runner.sha(text), "code": code}))
     plan_file = path.parent / PLAN_FILE
-    plan_file.write_text(plan_markdown(text, steps, code, rel))
-    queries = [s for s in steps if s["op"] == "run_sql"]
+    reused = {s["text"]: r["run"] for s in steps if s["op"] == "run_sql" and s["literal"]
+              for r in [runner.reusable(path.parent, s["text"])] if r}
+    plan_file.write_text(pages.plan_page(text, steps, code, rel, CHECKLIST + _extra_checks(steps), MARK_APPROVE,
+                                         reused))
+    queries = [s for s in steps if s["op"] == "run_sql" and s["text"] not in reused]
+    waiting = [c["title"].split(":")[0] for c in runner.split_cells(text)[1:]
+               if not runner._written(c["code"]) and c["title"].lower() != "answer"]
     sources = sorted({s.get("source") or "?" for s in queries})
     inputs = [s for s in steps if s["op"] == "read_input"]
-    reads = ([f"{len(queries)} quer{'y' if len(queries) == 1 else 'ies'} on {', '.join(sources)}"] if queries else []) \
+    new = "new " if reused else ""            # "new" only means something beside "reused"
+    reads = ([f"{len(queries)} {new}quer{'y' if len(queries) == 1 else 'ies'} on {', '.join(sources)}"] if queries else []) \
+        + ([f"{len(reused)} earlier result{'s' * (len(reused) != 1)} reused"] if reused else []) \
         + ([f"{len(inputs)} input file{'s' * (len(inputs) != 1)}"] if inputs else [])
     lines = [f"CHECK PASSED: {rel}. Nothing has run yet. Plan written to {_display(plan_file)}.",
              "Send the analyst the message between the lines below, exactly as written, and wait for their reply.",
              RULE, f"{MARK_APPROVE} Nothing has read any data yet.", "",
-             f"The plan is in `{_display(plan_file)}` ({' and '.join(reads) or 'it reads no data'}). "
-             f"{OPEN_PREVIEW} Check each query, its filters and the list at the end.", "",
+             f"The plan is in `{_display(plan_file)}` "
+             f"({', '.join(reads) or 'it reads no data'}"
+             + (f"; it runs the written steps only: {' and '.join(waiting)} "
+                f"wait{'s' * (len(waiting) == 1)} for their result" if waiting else "")
+             + f"). {open_hint(plan_file)} Each step shows what it reads; "
+             "click a query to see its SQL and filters. Check them and the list at the end.", "",
              f"Reply `run {code}` to run it, or tell me what to change.", RULE,
              f"Only when the analyst replies `run {code}`: {COMMAND} run {rel} --plan {code}",
              "When the command's approval prompt appears, the analyst checks that its --plan code is the one they sent."]
     return {"ok": True, "plan": steps, "code": code, "file": str(plan_file), "report": "\n".join(lines)}
 
 
-def plan_markdown(text: str, steps: list[dict], code: str, rel: str) -> str:
-    """plan.md: what a run would do, in tables the analyst checks before replying `run <code>`."""
-    title, request = header(text)
-    titles = [c["title"] for c in runner.split_cells(text)[1:] if c["title"].lower() != "answer"]
-    queries = [s for s in steps if s["op"] == "run_sql"]
-    number = {id(s): n for n, s in enumerate(queries, 1)}
-    def reads(cell: int) -> str:
-        found = [f"Query {number[id(s)]} on {s.get('source') or 'its source'}" if s["op"] == "run_sql"
-                 else f"Input file {s['text']}" for s in steps if s["cell"] == cell]
-        return "; ".join(found) or "(pandas only)"
-    lines = [f"# Plan: {title}", "", f"{MARK_APPROVE} Nothing has read any data yet.", "",
-             runner.markdown_table([["Request", request or "(not recorded)"], ["Script", f"`{rel}`"],
-                                    ["Plan code", f"`{code}`"], ["Checked", f"{datetime.now():%Y-%m-%d %H:%M}"]],
-                                   ["Item", "Value"]),
-             "", "## Steps", ""]
-    rows = [[i, t.split(":", 1)[-1].strip() if t.lower().startswith("step") else t, reads(i + 1)]
-            for i, t in enumerate(titles, 1)]
-    lines.append(runner.markdown_table(rows, ["#", "Step", "Reads"]) if rows else "(none)")
-    for n, s in enumerate(queries, 1):
-        lines += ["", f"## Query {n} on {s.get('source') or 'its source'} (step {s['cell'] - 1})", ""]
-        if not s["literal"]:
-            lines += ["Completed when the script runs (values filled in from earlier steps); the kit checks the "
-                      "final SQL again then. The template:", ""]
-        lines += ["```sql", s["text"], "```"]
-        rows = runner.filters(s["text"]) if s["literal"] else []
-        if rows:
-            lines += ["", "Filters it applies:", "",
-                      runner.markdown_table([list(r) for r in rows], ["Column", "Condition"])]
-    inputs = [s for s in steps if s["op"] == "read_input"]
-    if inputs:
-        lines += ["", "## Input files", "",
-                  runner.markdown_table([[s["text"], s["cell"] - 1] for s in inputs], ["File", "Step"])]
-    if not steps:
-        lines += ["", "It reads no data (pandas code only)."]
-    lines += ["", "## Before you approve, check", "", *CHECKLIST]
-    if inputs:
-        lines.append("- The input files are the ones you mean.")
-    lines += ["", "## Your reply", "", f"Reply `run {code}` in the chat to run it, or tell the agent what to change.",
-              "This file is rewritten at every check; a changed script gets a new plan code.", ""]
-    return "\n".join(lines)
+def _extra_checks(steps: list[dict]) -> list[str]:
+    extra = ["- The input files are the ones you mean."] if any(s["op"] == "read_input" for s in steps) else []
+    return extra + (["- A query completed when the script runs is checked again by the kit then."]
+                    if any(s["op"] == "run_sql" and not s["literal"] for s in steps) else [])
 
 
-def header(text: str) -> tuple[str, str]:
-    """The analysis title and the analyst's request, from the docstring `kit new` wrote."""
+def open_hint(path: Path) -> str:
+    """How the analyst opens a page: from the file explorer, or the file link (a terminal or chat pane that
+    renders links opens it in the default browser)."""
+    return f"Open it in your browser (double-click it in the file explorer, or open {path.resolve().as_uri()})."
+
+
+def _skill_steps(text: str) -> int | None:
+    """How many steps the script's skill has (its docstring's `Skill:` line), so the check can hold the script to
+    one cell per step; None for a script with no skill."""
     try:
         doc = ast.get_docstring(ast.parse(text)) or ""
     except SyntaxError:
-        doc = ""
-    lines = doc.splitlines()
-    request = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("Request:")), "")
-    return (lines[0].strip() if lines else "Analysis"), request
+        return None
+    name = next((line.split(":", 1)[1].strip() for line in doc.splitlines() if line.startswith("Skill:")), "")
+    found = get_skill(name) if name else None
+    return len(found.steps) if found else None
 
 
-def run(script: str, plan: str | None = None) -> dict:
+header = pages.header
+
+
+def run(script: str, plan: str | None = None, fresh: bool = False) -> dict:
     """Run a script that passed `kit check` as it is now (checked again inside); the record and the report.
     `plan` is the code the check gave and the analyst sent back: it ties the run to the plan they saw, so a run
     cannot start from a check whose plan was never shown."""
@@ -196,15 +188,47 @@ def run(script: str, plan: str | None = None) -> dict:
     if (plan or "").strip().lower() != checked.get("code"):
         raise ValueError(f"`{COMMAND} run` needs `--plan <code>`, the code in the analyst's reply to the plan "
                          f"message from `{COMMAND} check`. Send them that message and wait for `run <code>`.")
-    record = runner.run(path)
+    record = runner.run(path, fresh)
     answer_file = path.parent / ANSWER_FILE
+    shared = path.parent / standalone.FILE
+    drawn, problems = 0, []
     if record.get("answer"):
-        title, request = header(path.read_text())
-        answer_file.write_text(runner.answer_markdown(record, path.parent, title, request, _display(path)))
-    else:
-        answer_file.unlink(missing_ok=True)       # never leave an older run's answer looking like this one's
+        text = path.read_text()
+        title, request = header(text)
+        drawn, problems = _write_page(path, record, text)
+        shared.write_text(standalone.build(text, title, request, _display(path), record["run"]))
+    else:                       # never leave an older run's answer, or its copy, looking like this one's
+        answer_file.unlink(missing_ok=True)
+        shared.unlink(missing_ok=True)
     shown = _display(answer_file) if record.get("answer") else None
-    return {"status": record["status"], "record": record, "report": runner.report(record, shown)}
+    return {"status": record["status"], "record": record,
+            "report": runner.report(record, shown, open_hint(answer_file) if shown else "", drawn, problems)}
+
+
+def page(script: str) -> str:
+    """Rebuild answer.html from the last run's record and its CSVs, with the charts page.json asks for now. Reads
+    no data source and runs no code: how the answer looks is changed here, never by editing the analysis script."""
+    path = Path(script).resolve()
+    run_dir = path.parent
+    if not (run_dir / "record.json").is_file():
+        raise ValueError(f"{_display(path)} has no run yet: `{COMMAND} run` it first.")
+    record = json.loads((run_dir / "record.json").read_text())
+    if not record.get("answer"):
+        raise ValueError(f"Run {record['run']} of {_display(path)} gave no answer, so there is no page to draw.")
+    ran = run_dir / "history" / f"{record['run']:03d}.py"
+    drawn, problems = _write_page(path, record, (ran if ran.is_file() else path).read_text())
+    answer_file = run_dir / ANSWER_FILE
+    lines = [f"Rebuilt `{_display(answer_file)}` from run {record['run']} "
+             f"({drawn} chart{'s' * (drawn != 1)}; nothing was run). {open_hint(answer_file)}"]
+    lines += [f"  ! {p}" for p in problems]
+    return "\n".join(lines)
+
+
+def _write_page(path: Path, record: dict, text: str) -> tuple[int, list[str]]:
+    """answer.html for a run (kit run and kit page share this): how many charts it drew and page.json's problems."""
+    html, drawn, problems = pages.answer_page(record, path.parent, text, _display(path))
+    (path.parent / ANSWER_FILE).write_text(html)
+    return drawn, problems
 
 
 def _display(path: Path) -> str:
@@ -220,11 +244,47 @@ def describe(dataset: str | None = None) -> str:
     Documentation only: never data rows."""
     found = connectors.datasets()
     if dataset is None:
-        lines = [f"- {name} (source: {ds.connector})" for name, ds in sorted(found.items())]
-        return "Datasets:\n" + ("\n".join(lines) or "(none)") + "\nDetails: kit describe <dataset>"
+        rows = [[name, ds.connector, ds.description] for name, ds in sorted(found.items())]
+        return ("Datasets:\n" + (runner.markdown_table(rows, ["Dataset", "Source", "What it holds"]) if rows else "(none)")
+                + f"\nDetails: {COMMAND} describe <dataset>")
     if dataset not in found:
         raise ValueError(f"Unknown dataset: {dataset}. Known: {', '.join(sorted(found)) or 'none'}.")
     return connectors.dataset_doc(dataset)
+
+
+def find(terms: list[str]) -> str:
+    """What the analyst's words mean in the data: glossary and documentation matches for each term, and whether to
+    use one, ask, or say it is not there (kit/names.py). Documentation only: never data rows."""
+    results = names.find(terms, runs_dir().parent)
+    for r in results:
+        _note(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
+              r["hits"][0]["how"] if r["hits"] else "")
+    return names.report(results, runner.markdown_table)
+
+
+def _note(term: str, verdict: str, candidates: list[str], how: str) -> None:
+    """Record one of the analyst's words and what the kit found (kit/settle.py): `kit new` writes it into the
+    script, and `kit check` refuses the script while it is open."""
+    settle.record(state_dir(), term, verdict, candidates, how)
+
+
+def lookup(dataset: str, column: str, terms: list[str], refresh: bool = False, under: str | None = None) -> str:
+    """The values a dimension has in the data, matched against the analyst's words (kit/lookup.py). Reads data (one
+    small query the kit writes, names only), so the analyst approves it like a run."""
+    node = None
+    if under:
+        level, sep, value = under.partition("=")
+        if not sep or not value.strip():
+            raise ValueError(f"--under {under!r}: write <level>=<value>, e.g. division=<a division>.")
+        node = (level.strip(), value.strip())
+    return _lookup.report(dataset, column, terms, state_dir(), runner.markdown_table, refresh, node, log=_note)
+
+
+def brief(request: str, extra_names: list[str] | None = None, lookups: list[str] | None = None) -> str:
+    """Setup, skills, datasets, the request's names and any lookups in one command (kit/brief.py): one click where
+    the host asks for each command."""
+    return _brief.brief(request, extra_names or [], lookups or [], runs_dir(), state_dir(), COMMAND,
+                        runner.markdown_table, describe, skills, log=_note)
 
 
 def status() -> str:
@@ -234,4 +294,5 @@ def status() -> str:
 
 def skills() -> str:
     """The skills a script can start from, one line each."""
-    return "\n".join(f"- {s.name}: {s.description}" for s in list_skills()) or "(no skills)"
+    rows = [[s.name, s.description] for s in list_skills()]
+    return runner.markdown_table(rows, ["Skill", "What it does"]) if rows else "(no skills)"
