@@ -1,6 +1,6 @@
 """plan.html and answer.html: what the analyst reads, as pages for a browser.
 
-Every page is the one predefined template, `kit/templates/page.html` (Claude's default look; self-contained: no
+Every page is the one predefined template, `kit/templates/page.html` (a warm, quiet look; self-contained: no
 external fonts, scripts or styles, so it opens offline and can be mailed). This module only fills its `{{title}}`,
 `{{mark}}` and `{{body}}` with the template's components: cards, data tables, chips and expansion panels
 (<details>). Each major step is a card; its queries (SQL, filters, rows) and code fold open with a click. Every

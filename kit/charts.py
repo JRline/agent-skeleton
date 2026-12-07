@@ -13,7 +13,7 @@ steps) and `pie` (shares of one total, a few slices). Several y columns give gro
 `"stacked": true`) or several lines with a legend. Hovering a bar, slice or point shows its exact value (SVG
 <title>); on a long line, a crosshair shows every series at the date under the mouse, and clicking a legend key
 hides or shows its series (the page's own small script; no library). The axis shows rounded ticks (1.2M). The
-colours are Claude's warm palette (clay first), readable in light and dark themes.
+colours are a warm palette (clay first), readable in light and dark themes.
 """
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ def prepare(chart, tables: dict) -> tuple[str, str, list[str], dict[str, list[fl
     series = {c: [None if pd.isna(v) else float(v) for v in data[c]] for c in y}
     return str(chart.get("title") or name), kind, [str(v) for v in data[x]], series, stacked
 PALETTE = ["#d97757", "#6a9bcc", "#788c5d", "#c46686", "#e0a44d", "#4f8c8a", "#8a6bb5", "#9b5338", "#3f6fa8",
-           "#8a877e", "#d4a27f", "#2f6b54"]   # Claude's warm palette, clay first: one distinct colour per series
+           "#8a877e", "#d4a27f", "#2f6b54"]   # warm palette, clay first: one distinct colour per series
                                               # (hue, or lightness where hues are near), readable light and dark
 WIDTH, HEIGHT = 760, 360
 LABEL = 36                  # longest category name a horizontal bar chart shows in full

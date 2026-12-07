@@ -8,7 +8,7 @@ missing line here becomes a wrong number in an answer, so every file follows the
 datasets can be queried: the files are the allowlist.
 
 Each environment keeps its own connectors and datasets; the repository only has a synthetic example
-(`sample_lake/datasets/usage_limits.md`). When a coding agent drafts one, check every line marked **TO CONFIRM**
+(`sample_lake/datasets/usage_limits.md`; `credit_detail.md` is a detail view linked to it). When a coding agent drafts one, check every line marked **TO CONFIRM**
 with the data owner.
 
 ## The format
@@ -64,6 +64,10 @@ its own dataset file): the lookup reads that instead of the fact table. `kit.py 
 `glossary.md` cover the names that are documented; `lookup` covers the rest. `kit check` uses the lookups to
 size each query (whole-table pulls at full granularity are refused) and accepts a dimension filter only on a value
 it has seen, so list the small levels' values in the documentation with backticks on the column's line.
+
+**Linked detail views.** When a detail dataset (e.g. by counterparty) breaks down a summary one, give it a
+`### Linked to <summary>` section: the shared key columns, the summary's filters under which the two sum to the same
+figure, and what the detail does not hold. Skills join only on those keys and check the reconciliation.
 
 ## Rules
 

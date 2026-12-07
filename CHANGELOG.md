@@ -10,13 +10,19 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **Docs caught up with the kit.** `README.md`, `AGENTS.md`, `docs/deploy_kit.md`, `docs/agent_kit.md`,
+  `docs/extensions.md` and `docs/dataset_entry.md` now describe `kit start` as the first command, profiles and
+  cached dictionaries, column-named datasets, large extracts, chart kinds, `answer.xlsx`, and linked detail views
+  (how to document them and write skills over them). The design doc's example takes dates from the profile, not
+  MAX(). Comments and docs name the page style plainly, not after any vendor.
+
 - **A breakdown the request names brings in the dataset that has it.** In the "top counterparties" run no value
   named the detail dataset, so `start` never showed it; the agent went to another dataset and the simulated analyst
   invented a mapping table (45 turns, no run). `start` now adds any dataset whose own dimension column the request
   names (a column word no other dataset has, dictionary and dates views left out) to the skill's or the names'
   datasets, and lists the other datasets with their one-line descriptions instead of names only.
 
-- **Fixes from nine simulated Cline runs (Haiku as agent and analyst) on book and measure questions.** The value check
+- **Fixes from nine simulated Cline runs (a small model as agent and analyst) on book and measure questions.** The value check
   read literals inside a subquery as the outer column's values (`product_id = 'USED'`); now only a comparison's
   own sides count. `lookup` asked "whole block or some?" for a measure selector (resource = RWA); a required-filter
   column is chosen, never narrowed. Capitalised words side by side that match nothing together are checked one by
@@ -90,13 +96,13 @@ next commit. Read the latest sections before you start a task: they say what is 
   still work). Clicking a legend key highlights its series or slice and dims the rest (the line thickens, the
   crosshair puts it in bold); clicking it again shows all. It used to hide the series.
 
-- **More chart kinds, interactive charts, each table once, Claude's look.** `kit/charts.py`: `pie` (shares of one
+- **More chart kinds, interactive charts, each table once, a warm page style.** `kit/charts.py`: `pie` (shares of one
   positive total, at most 8 slices) and `"stacked": true` for bar and barh; clicking a legend key hides or shows its
   series; a line chart's crosshair shows every series' value at the date under the mouse (the values sit once in
   the chart's `data-line` attribute, read by the page's own script; no library). Lines draw a dot per point only up
   to 60 dates, so a long series stays small (11 lines x 241 dates: about 100 KB instead of 562 KB) and the line
   limit rises from 1,000 to 5,000 dates. A chart card no longer folds a second copy of its table: it names the
-  table shown below. `kit/templates/page.html`: Claude's default look (ivory page, clay accent, quiet borders,
+  table shown below. `kit/templates/page.html`: a warm, quiet look (ivory page, clay accent, quiet borders,
   system serif headings), light and dark; charts use a warm 12-colour palette, clay first. `names.find`: a single
   glossary meaning settles a word the documentation also uses ("CLOSED"). Limits: line 5,000 dates, bars 60, pie
   8 slices, 12 series per chart; each page table shows 200 rows (the full table is its CSV).

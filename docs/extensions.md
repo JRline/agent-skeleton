@@ -96,6 +96,15 @@ breakdown from the request (with sensible defaults, and ask the analyst only whe
 one skill per analysis pattern (e.g. "compare a measure between two dates") over one per report or per number. Every
 calculation happens in SQL or pandas; the answer's numbers are references to script variables.
 
+**Dates and names in skills.** Take "latest" and month or quarter ends from the profile's dates (`kit start
+--profile`) and write them as literals; never `MAX(as_of_date)` in a step (`kit check` refuses it where a dates view
+exists). Names come settled from `kit start`; a step never matches names with LIKE.
+
+**Linked views.** A skill may walk from a summary dataset to a detail one (e.g. `change_source`: when a figure moved
+most in the summary's daily series, then by product, then by counterparty in the detail view). List both in
+`datasets:`, join only on the keys both dataset files name as shared, and add a check that the detail sums back to
+the summary on those keys.
+
 ## Tests (required for every extension)
 Add `tests/test_ext_<name>.py`. A skill: `get_skill(name)` has steps and checks. A connector or dataset:
 `connectors.enabled()` has it and `connectors.ERRORS == []` (`tests/test_skills.py` already checks that every skill's

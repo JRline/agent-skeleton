@@ -1,7 +1,7 @@
 # Design: an analysis kit for any coding agent (branch `agent-kit`)
 
 Status: agreed 2026-11-19 (all recommendations in §10 taken). Being built in stages (§11). Usable for trials
-with Cline and Claude Code since 2026-12-03: the setup guide is `docs/deploy_kit.md`. This branch started from
+with Cline and Claude Code since 2026-12-03; tried end to end in Cline on the synthetic lake by 2026-12-08: the setup guide is `docs/deploy_kit.md`. This branch started from
 `langgraph-prototype` at `40c0418` and was cut down to the kit on 2026-12-03 (§9).
 
 ## 1. Situation and goal
@@ -70,6 +70,7 @@ rebuilt at the end:
 """RWA by division, FY2025Q3 end vs latest.
 Request: /usage_comparison RWA by division, FY2025Q3 end vs latest
 Skill: usage_comparison
+Dates: 2025-09-30 (FY2025Q3 end) vs 2026-03-26 (latest CLOSED date in today's profile)
 """
 # %% Setup (written by kit new; do not edit)
 from kit.script import run_sql, read_input, answer   # analysis_standalone.py defines these itself
@@ -78,7 +79,7 @@ from kit.script import run_sql, read_input, answer   # analysis_standalone.py de
 both = run_sql("""
     SELECT as_of_date, division, SUM(rwa) AS rwa
     FROM usage_limits
-    WHERE as_of_date IN ('2025-09-30', (SELECT MAX(as_of_date) FROM usage_limits))
+    WHERE as_of_date IN ('2025-09-30', '2026-03-26')      -- dates as literals from the profile, never MAX()
     GROUP BY as_of_date, division
 """, source="sample_lake")
 
@@ -114,10 +115,10 @@ instructions):
 | Module | Does | Reuses from `agent/` |
 |---|---|---|
 | `kit/script.py` | `run_sql`, `read_input`, `answer`. Under `kit run` they talk to the runner; imported outside it they connect directly (the password is asked once and not stored) | replay `_SETUP`, `run_sql`, `fill` |
-| `kit/pages.py`, `kit/templates/page.html`, `kit/charts.py` | The analyst's pages: one predefined template (Claude's default look: ivory, clay accent, serif headings; self-contained, a Copy button per table that sends tab-separated raw numbers for Excel plus HTML), filled by `pages.py`; charts from `page.json` drawn as inline SVG (bar, barh, stacked bars, line, pie) with the exact value on hover, a crosshair on long lines and legend keys that hide a series; category labels thinned and slanted so none overlap or leave the picture, axis labels that never repeat, a legend that wraps | — |
+| `kit/pages.py`, `kit/templates/page.html`, `kit/charts.py` | The analyst's pages: one predefined template (a warm, quiet look: ivory, clay accent, serif headings; self-contained, a Copy button per table that sends tab-separated raw numbers for Excel plus HTML), filled by `pages.py`; charts from `page.json` drawn as inline SVG (bar, barh, stacked bars, line, pie) with the exact value on hover for every kind, a crosshair on lines and legend keys that highlight a series on click (up to 5,000 points; each table shown once, long ones linked as CSV); category labels thinned and slanted so none overlap or leave the picture, axis labels that never repeat, a legend that wraps | — |
 | `kit/names.py` | `kit find`: the analyst's words matched against the connectors' and the workspace's `glossary.md` and the datasets' documentation (glossary, exact, initials, shared word, close spelling), with a verdict USE / ASK / NOT FOUND. Documentation only | `connectors.datasets` |
-| `kit/settle.py` | The gates in `kit check` that names were settled before the query: filter values on dimensions must be known (docs, glossary, lookups); the analyst's open words (`.kit/names.json`) must be answered in the docstring's `Names:` lines, shown first on the plan page; each query's rows are estimated from the dictionary and whole-table pulls refused | `connectors`, `names` |
-| `kit/start.py` | `kit start "<request>"`: the fixed first command of every analysis. Opens a session and prints only the request's slice of each layer, in the layers' order: (1) meaning in the data: the datasets the skill names (else those the request's names hit) in full, others one line, one line per name, the `OPEN NAMES` order; (2) skill: the matching skill in full, others one line; (3) run: the `new` command. Again with the same request: names and lookups only. About 2,400 tokens where `brief` prints 6,000 | `session`, `brief`, `names`, `lookup`, `status` |
+| `kit/settle.py` | The gates in `kit check` that names were settled before the query: filter values on dimensions must be known (docs, glossary, lookups); the analyst's open words (`.kit/names.json`) must be answered in the docstring's `Names:` lines, shown first on the plan page; each query's rows are estimated (from lookups, else the profile: an upper bound per filtered level, capped by the paths in use) and whole-table pulls refused, unless the docstring's `Large extract: up to N rows (<reason>)` line covers it (at most 1,000,000, and not above twice the estimate), shown on the plan page for the analyst | `connectors`, `names`, `profile` |
+| `kit/start.py` | `kit start "<request>"`: the fixed first command of every analysis. Opens a session and prints only the request's slice of each layer, in the layers' order: (1) meaning in the data: the datasets the skill names (else those the request's names hit), plus any dataset whose own dimension column the request names ("counterparties"), in full; the others one line each with their description; one line per name, the `OPEN NAMES` order (`--profile` first reads the profiles of up to 3 of them, so names are checked against their cached dictionaries); (2) skill: the matching skill in full, others one line; (3) run: the `new` command. Again with the same request: names and lookups only. About 2,400 tokens where `brief` prints 6,000 | `session`, `brief`, `names`, `lookup`, `status` |
 | `kit/excel.py` | `answer.xlsx` beside `answer.html` for every run that answers: an About sheet (the answer, request, script and run) and one sheet per answer table, numbers as numbers, header frozen; built from the run's saved CSVs (reads nothing new); a table longer than a sheet stays CSV only | `openpyxl` |
 | `kit/profile.py` | `kit profile <dataset>` (and `start --profile`): members per hierarchy level and the dates loaded per split (first, latest, how many), from the dataset's small views (`dictionary`, `dates`), never the fact table; `--scan` reads the dataset itself once within its default filters, only where it names no view and the analyst agrees. A dictionary view of up to 20,000 paths is cached whole: `find`, `start` and `lookup` then check names against it (several datasets at once: the same word in two dictionaries is asked, a node is asked as whole block or members) with no query. Kept a day; the size check reads it (an upper bound per filtered level) instead of guessing, and `check` refuses MIN/MAX of a date column the profile holds | `runner`, `connectors` |
 | `kit/session.py` | The analysis session in `.kit/session.json`: id, request, stage (1–5), skill, run state. `start` opens one (and drops the last request's open names, so they cannot reach the next script); `new`, `check` and `run` move it; every command's output ends with its card (stage mark, request, skill, meaning, run, NEXT options). The newest output holds the whole state, so nothing depends on the conversation's history | `settle` |
@@ -262,8 +263,9 @@ Done 2026-12-03: this branch now holds only the kit and what it uses.
 3. Partly done: `content/rules/`. The skills are still read from `extensions/skills/` and rendered for each host
    (`kit/hosts.py`, with a note mapping the old tool names to cells); converting them to `SKILL.md` +
    `template.py` remains.
-4. Partly done: `kit init --host cline|claude <folder>` (Claude Code moved up from stage 5), with a setup guide
-   (`docs/deploy_kit.md`). A Claude Code dry run on one golden task answered correctly. Still to do: a manual
-   dry run in each host on two golden tasks, counting approvals; `kit grade`.
+4. Partly done: `kit init --host cline|claude <folder>` (Claude Code moved up from stage 5) and `kit install`
+   (self-setup), with a setup guide (`docs/deploy_kit.md`). A Claude Code dry run on one golden task answered
+   correctly; manual Cline trials and nine simulated Cline-style runs (names, dates, drill-downs, linked views) all
+   answered. Still to do: counting approvals in the production Cline; `kit grade`.
 5. When available: the `kit guard` hook for Claude Code, then `hosts/copilot`. Grade the same golden tasks and
    compare with Cline.

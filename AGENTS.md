@@ -52,17 +52,30 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 - **The script's layout is enforced.** `kit check` refuses a script that drops the layout `kit new` wrote
   (`runner.check_layout`). Each run that answers writes `analysis_standalone.py` (`kit/standalone.py`), which anyone
   can run without the kit; it asks for the sign-in with getpass.
+- **Every analysis starts with `kit start "<request>"`, in a new conversation** (`kit/start.py`, `kit/session.py`).
+  It opens a session in `.kit/session.json` and prints only this request's slice of the three layers: meaning in the
+  data (the datasets the skill or the request's names point to, plus any dataset whose own column the request names,
+  e.g. "counterparties"), the suggested skill, and the `new` command. Every kit output ends with the session card
+  (stage, request, skill, NEXT options), so the next step comes from stored state, not the conversation.
+- **Profiles and cached dictionaries keep lake load low.** `kit profile` (or `start --profile`) reads a dataset's
+  small `dictionary` and `dates` views only (`--scan` of the dataset itself only when the analyst allows it): level
+  counts, dates loaded per split, and a dictionary of up to 20,000 paths cached whole, so names are checked with no
+  query. "Latest" and relative dates come from the profile; `kit check` refuses MIN/MAX of a date column it holds.
 - **Names come from the data, settled before the script.** The analyst's words for entities, divisions, regions,
-  measures go through `kit find` (`kit/names.py`: glossaries plus documentation), then `kit lookup` for dimension
+  measures go through `kit find` (`kit/names.py`: glossaries, cached dictionaries, documentation), then `kit lookup` for dimension
   members (`kit/lookup.py`: the real values, one query the kit writes), then the analyst; never mapped by the agent
   and never matched inside analysis SQL (`runner.fuzzy_problem` refuses LIKE and the like). `kit check` enforces it
   (`kit/settle.py`): filter values must be known, open words answered in the docstring's `Names:` lines, and no
-  query may pull a dataset at full granularity (rows estimated from the dictionary lookups).
+  query may pull a dataset at full granularity (rows estimated from the profile and lookups). A larger pull needs
+  the docstring line `Large extract: up to N rows (<reason>)` (at most 1,000,000), shown on the plan page for the
+  analyst's approval.
 - **Replies are marked and readable.** Every agent reply starts with `**[Workflow N/5 · stage]**` or
   `**[Ad hoc · outside the workflow]**` (`content/rules/01-role.md`); each approval says what to check. The plan and the
   answer are self-contained HTML pages beside the script (`plan.html` from `kit check`, `answer.html` from `kit run`,
   `kit/pages.py`): each major step visible, its queries folded under it; the analyst opens them in a browser. Charts
-  live in `page.json` beside the script, never in the analysis script; `kit page` redraws the answer page. Chat
+  live in `page.json` beside the script, never in the analysis script (bar, barh, stacked, line, pie; hover tips,
+  click a legend key to highlight); `kit page` redraws the answer page. Every answered run also writes
+  `answer.xlsx` (`kit/excel.py`: an About sheet and one sheet per answer table). Chat
   panes and terminals do not
   all render tables, so the chat messages stay short and point to the files. Verbs that touch no data may run without asking; `kit run` and script edits always
   need the analyst's approval (`kit/hosts.py` `SAFE_VERBS`, `content/rules/01-role.md`).
@@ -137,14 +150,18 @@ Synthetic local data comes from the connector's optional `sample.py` (git-ignore
   backends and evals) and `main` (its first version). This branch was cut down to the kit on 2026-12-03
   (docs/agent_kit.md §9); bring a module back from `langgraph-prototype` only when a stage needs it.
 
-## Status (2026-12-03)
-- Built: `kit status / brief / new / check / run / page / describe / find / lookup / skills / broker / init`; a Cline-only rule (`content/host_rules/cline.md`) for fewer clicks; the answer template with `field_allowed`; the login
+## Status (2026-12-08)
+- Built: `kit start / profile / status / brief / new / check / run / page / describe / find / lookup / skills /
+  broker / init / install`; a Cline-only rule (`content/host_rules/cline.md`) for fewer clicks; the answer template with `field_allowed`; the login
   broker; host adapters for Cline and Claude Code (`kit/hosts.py`, rules in `content/rules/`, skills rendered from
   `extensions/skills/`). All unit tests pass (`tests/test_kit.py` and the data-access tests).
-- A Claude Code dry run (Haiku) answered a golden task. Cline has not been tried end to end yet.
+- Tried end to end in Cline (VS Code) on the synthetic lake: blurry names, large extracts, time series and charts,
+  Excel output. Nine simulated Cline-style runs (book and measure names, cross-hierarchy, misspellings, drill-down,
+  not in data, glossary dates, and three linked-view cases: when a figure moved, then by product and by
+  counterparty in `credit_detail`) all answered; the slowest still take many script rewrites.
 
 ## Next tasks, in order
-1. Trial in Cline (docs/deploy_kit.md), counting approvals per task; fix what the trial shows.
+1. Trial in the production Cline (docs/deploy_kit.md) on real datasets, counting approvals per task; fix what it shows.
 2. Stage 2: the query cache (bring back `tablecache.py`) and `kit/evidence.py` (the answer check).
 3. Stage 3: convert the skills to `SKILL.md` + `template.py`, written for cells.
 4. Stage 4: `kit grade` against `tests/golden/`, and dry runs in each host on two golden tasks.

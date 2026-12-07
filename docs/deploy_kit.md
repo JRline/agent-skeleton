@@ -179,20 +179,25 @@ data. The agent then:
 
 | Step | What the agent does | What you approve |
 |---|---|---|
-| 0 | `python kit.py status`: which data sources are ready, whether you need to sign in (step 7), and a numbered menu of next steps | the command |
-| 1 | `python kit.py skills` and `python kit.py describe <dataset>` to learn the skills and the datasets; asks you, with numbered choices, when the measure, date or period, or slice is missing (for "how has X moved": which period); checks your own words for things with `python kit.py find`, and for products, books or desks the docs do not list, `python kit.py lookup` (a small names-only query you approve), and asks when one is ambiguous or not in the data ("Markets": Global Markets or Market risk?) | the commands; `glossary.md` in your workspace remembers meanings you confirmed |
+| 0 | `python kit.py start "<your question>"`: opens the session and prints, for this question only, what your words mean in the data (the datasets it needs, including one whose column you name, e.g. "counterparties"), the suggested skill and the next command. It starts with one setup line; the full status (which sources are ready, whether you need to sign in: step 7) only when a source is not ready | the command |
+| 1 | `python kit.py start "..." --profile`: reads the datasets' small dictionary and dates views (never the data itself; `kit.py profile <dataset> --scan` only if you allow it), caches a dictionary of up to 20,000 paths, and checks every word against it with no further query. Asks you, in one message with numbered choices, about each open name ("Markets": Global Markets or Market risk? a node with several members: the whole block or some?), a relative date (offered as the dates loaded) and a missing measure or period; `kit.py lookup` only for a name no cached dictionary holds. Then sends the agreed request as bullets | the commands, and "agree"; `glossary.md` in your workspace remembers meanings you confirmed |
 | 2 | `python kit.py new "<title>" --skill <skill> --request "..."`: creates `runs/<date>-<title>/analysis.py` with one cell per step | the command |
 | 3 | Fills the cells: `run_sql(...)` queries, pandas steps, and an `answer()` template whose numbers are script variables | the edit, shown as a diff |
 | 4 | `python kit.py check runs/<folder>/analysis.py`: checks the code and every query (one SELECT, documented datasets, required filters) without running anything. A problem goes back to the agent, which fixes the cell and checks again; you are not asked | nothing, if "Execute safe commands" is on |
 | 5 | Writes the plan to `runs/<folder>/plan.html` and sends you a short message with a link to it. Open it in VS Code (right-click it in the Explorer > Open in Integrated Browser, if your VS Code has the integrated browser; it reloads when the page is rewritten) or in your browser: each step with what it reads, and under it each query (click to unfold its SQL, its source and a table of its filters), any input file, a list of what to check, and a plan code. Reply `run <code>` to approve, or say what to change | **your reply: this is the approval of the queries** |
 | 6 | `python kit.py run runs/<folder>/analysis.py --plan <code>`: runs the checked script in an isolated process and prints a report. The kit refuses a script that has not passed its check as it is now, or a code other than that check's | **the command: the approval to read data** |
 | 7 | On an error, fixes the cell named in the report, checks and runs again | each edit and run |
-| 8 | Writes `runs/<folder>/answer.html` (the answer, its result tables, each step as it ran with its queries folded, where each number comes from) and replies with the ANSWER message from the report, unchanged (the text and a pointer to the file), then numbered next steps (a drill-down, other dates, another breakdown, how a number was made, a new analysis) | — |
+| 8 | Writes `runs/<folder>/answer.html` (the answer, any charts, its result tables, each step as it ran with its queries folded, where each number comes from) and `answer.xlsx` (the same tables for Excel), and replies with the ANSWER message from the report, unchanged (the text and a pointer to the file), then numbered next steps (a drill-down, other dates, another breakdown, how a number was made, a new analysis) | — |
 
 Every reply ends with a short numbered list of next steps, the recommended one first: reply with the number to pick
 one. After three failed runs on the same problem the agent stops and offers options instead of retrying.
 
 Count the approvals a task takes: that is the baseline for the next build stage.
+
+**Large extracts.** `kit.py check` estimates each query's rows from the profile and refuses one that pulls a dataset
+at full granularity. When you do want a large table (e.g. 50,000 rows for Excel), say so: the agent adds the line
+`Large extract: up to N rows (<reason>)` to the script's docstring (at most 1,000,000, and not more than twice the
+estimate), and the plan page shows it for your approval. Long tables are linked as CSV from the answer page.
 
 **Follow-ups and rejections.** Ask a follow-up in the same chat: the agent adds cells to the same script and runs it
 again. When you reject an edit or a result, give a reason. The rules tell the agent that your reason outranks its
@@ -207,6 +212,9 @@ Each analysis folder `runs/<date>-<title>/` keeps:
 - `results/`: the query results (hidden from the agent).
 - `record.json`: the last run's cells, queries, values and answer.
 - `plan.html` and `answer.html`: the plan you approved and the latest answer, as pages for your browser.
+- `answer.xlsx`: the answer's tables, one sheet each, with an About sheet (the answer, request, script and run).
+- `page.json` (when you asked for a chart): which tables to draw and how (bar, barh, stacked, line, pie). Ask the
+  agent to change it; `kit.py page` redraws the page without running anything.
 - `analysis_standalone.py`: the same analysis, runnable by anyone without the kit, the agent or the broker.
 
 To re-run an analysis yourself, or to give it to someone who has no kit, use `analysis_standalone.py`:
