@@ -16,7 +16,8 @@ with the data owner.
 **Small views keep the lake's load low.** On a large dataset, learning its shape from the dataset itself
 (`COUNT(DISTINCT ...)`, `MIN`/`MAX` of the date, `SELECT DISTINCT` of names) scans a whole partition. Name the
 server's small views instead: `dictionary` (one row per hierarchy path in use: `kit lookup` and `kit profile`
-read names and level counts there) and `dates` (one row per split and date loaded: `kit profile` reads the first
+read names and level counts there; one of up to 20,000 rows is cached whole by the profile, so every later name
+is checked against it with no query) and `dates` (one row per split and date loaded: `kit profile` reads the first
 and latest dates there, and `kit check` then refuses MIN/MAX of the date column in scripts). Without them, the
 profile reads nothing unless the analyst allows `kit profile <dataset> --scan`: one aggregate pass within the
 default filters, kept a day. Judge it per dataset: a scan once a day beats a script sending MAX(date) on every

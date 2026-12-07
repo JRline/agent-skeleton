@@ -4,6 +4,7 @@ description: Daily VaR, stressed VaR and expected shortfall of DemoBank's tradin
 required_filters: `metric` (or GROUP BY).
 date_column: as_of_date
 dimensions: risk_class > desk_code; metric
+dictionary: desk_risk_dims
 ---
 ### Grain and keys
 - One row per `as_of_date` x `desk_code` x `metric`; one value column, `value` (JPY millions).

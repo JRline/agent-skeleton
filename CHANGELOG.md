@@ -10,6 +10,60 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **A breakdown the request names brings in the dataset that has it.** In the "top counterparties" run no value
+  named the detail dataset, so `start` never showed it; the agent went to another dataset and the simulated analyst
+  invented a mapping table (45 turns, no run). `start` now adds any dataset whose own dimension column the request
+  names (a column word no other dataset has, dictionary and dates views left out) to the skill's or the names'
+  datasets, and lists the other datasets with their one-line descriptions instead of names only.
+
+- **Fixes from nine simulated Cline runs (Haiku as agent and analyst) on book and measure questions.** The value check
+  read literals inside a subquery as the outer column's values (`product_id = 'USED'`); now only a comparison's
+  own sides count. `lookup` asked "whole block or some?" for a measure selector (resource = RWA); a required-filter
+  column is chosen, never narrowed. Capitalised words side by side that match nothing together are checked one by
+  one ("IRB RWA"). Plurals in -ies match their singular ("counterparties", so a column word, not a name). The
+  bundled skills no longer contradict the kit: `usage_comparison` takes "latest" from the profile, never
+  MAX(as_of_date), and `usage_overview` reads loaded dates from the dates view. New skill `change_source`: find
+  when a figure moved most in the daily series, then what drove it by product and, for credit RWA, by
+  counterparty from `credit_detail`, as changes, never levels.
+
+- **A linked detail view for "when, then who" questions.** The sample lake gains `credit_detail`: daily credit RWA
+  by counterparty, product, location and credit component, generated so it sums exactly to usage_limits (USED,
+  CLOSED, BOOKED, credit components) on the shared keys, with its dictionary and dates views. The year's largest
+  day-on-day credit increase belongs to one counterparty, so a test can find when in usage_limits' daily series
+  and who in the detail. `start --profile` now picks the datasets to profile by how specific the request's words
+  are for each (a word naming one dataset outweighs one that names three).
+
+- **Small data dictionaries are cached: names need no lookup query.** `kit profile` (and `start --profile`, now
+  also for the datasets the request's names point to, up to 3) caches a dictionary view of up to 20,000 paths whole
+  (`profile.DICT_MAX`; profile format 3). `find` and `start` then check every word against all cached dictionaries
+  at once: a value found in two (FX: a business line and a risk class) is asked with both places; a node that
+  holds several members is asked as whole block or members, with its size; a code matches only exactly; a cached
+  dictionary outranks its dataset's documentation prose. `lookup`, the size check and the known-values check read
+  the cache instead of sending a query, and `OPEN NAMES` says no lookup is needed. Lower-case words that name a
+  dataset ("credit exposures") are not names. The samples gain `credit_exposures_dims` and `desk_risk_dims`. The
+  script rules say a parameter step holds code (it failed the layout check in every comparison run).
+
+- **Relative dates are the analyst's choice, and the request is agreed after the names.** A Cline run of a blurry
+  request settled every name well (one lookup, one message, a Names line each), then chose "lately" and "last
+  quarter" itself and wrote the script without showing the agreed request. The card now says relative dates are
+  offered as the profile's dates (with their version) for the analyst to pick, asked in the same message as the
+  open names, and that the whole request goes back as bullets for "agree" before `kit.py new`.
+
+- **Blurry requests: the real names, without noise.** `request_names` (`kit/brief.py`) now also checks lower-case
+  words that match a documented name by glossary, exact, initials or word ("loans" → Term Loans?), skips words
+  that name a column ("business line": the breakdown), time words ("lately", "quarter": the date rules), filler
+  and file-format words ("Excel"), and drops a capitalised word at any sentence start that matches nothing
+  ("Also ..."). `start` lists only candidates from the datasets the request uses when there are any ("FX" no
+  longer offers desk_risk's notes).
+
+- **Excel output, and a large extract asks for what it needs.** Every run that answers also writes `answer.xlsx`
+  (`kit/excel.py`): an About sheet (the answer, request, script and run) and one sheet per answer table, numbers as
+  numbers; the page links it and the answer message names it (a Cline run asked "for Excel" could only offer CSV).
+  `kit page` rewrites it too; a failed run removes it. A declared `Large extract:` more than twice the queries'
+  estimate is refused with the number to declare (an agent declared 600,000 rows for a 64,000-row extract); one
+  within the usual 50,000 is refused as unneeded. Profiles carry a format version: one cached by an older kit is
+  read again (it lacked the combinations-in-use count, so the size check over-estimated tenfold).
+
 ## 2026-12-07 · Kit: fixed start and session, data profiles, more charts, approved large extracts
 
 - **Large extracts the analyst approves; truer size estimates.** A script may declare `Large extract: up to N rows

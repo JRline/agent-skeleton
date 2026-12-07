@@ -127,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
 # them right before it needs them (docs/agent_kit.md §5).
 SCRIPT_RULES = """RULES FOR THE SCRIPT (in full: rule 03-script):
 - Edit the cells in place in ONE edit; keep the docstring, `# %% Setup` and the cell titles as written.
+- Every Step cell holds code: a step that settles parameters writes them as variables (start = "2025-12-30");
+  comments alone do not count. Record agreed dates in the docstring as `Dates: ... (approved by the analyst)`.
 - Data only through run_sql("SELECT ...", source="<connector>") and read_input("<file>"); source is the connector
   `start` shows beside the dataset, never the dataset. pandas and numpy only, imported in the first Step cell that
   uses them (never in Setup); no files, no other imports, no network.
@@ -141,6 +143,8 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT (in full: rule 03-script):
   string (never an f-string), each table a DataFrame computed in a Step cell.
 - Every number in the answer comes from a result: no arithmetic of your own. The answer text states the headline
   figures (totals, changes, the largest items) as {variable} fields; the charts and tables add detail to it.
+- For Excel: the run writes answer.xlsx beside answer.html (every answer table, one sheet each); never write
+  files yourself.
 - A chart is not code: write page.json beside the script ({"charts": [{"table": "<answer table title>", "kind":
   "line|bar|barh|pie", "x": "<column>"}]}; "stacked": true on bar/barh); the run draws it on answer.html. Pick
   the kind the analysis needs (or the analyst asks for): line for dates, bar/barh for categories, pie for shares of

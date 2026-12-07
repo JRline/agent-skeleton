@@ -19,6 +19,9 @@ def write(path: Path = HERE / "data" / "desk_risk.csv"):
     df = _sample_lake().generate_market()
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
+    # The small dimension view a lake keeps beside the fact table: the desks and metrics in use (kit profile caches it)
+    df[["risk_class", "desk_code", "metric"]].drop_duplicates().sort_values(["risk_class", "desk_code", "metric"]) \
+        .to_csv(path.parent / "desk_risk_dims.csv", index=False)
     return df
 
 

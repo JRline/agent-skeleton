@@ -56,6 +56,12 @@ def values(dataset: str, column: str, state: Path, refresh: bool = False) -> tup
     """The distinct hierarchy paths for a column (from the cache when fresh) and how they were read."""
     import pandas as pd
     sql, levels, source = build(dataset, column)
+    from . import profile
+    whole = profile.dictionary(state, dataset)       # today's profile cached the whole dictionary: no query
+    if whole is not None and set(levels) <= set(whole.columns):
+        rows = sorted(whole[levels].drop_duplicates().values.tolist())
+        return rows, levels, {"sql": "(the data dictionary cached by today's profile)", "source": source,
+                              "seconds": 0, "at": profile.cached(state, dataset)["at"], "cached": True}
     folder = private_folder(state) / "lookups"
     folder.mkdir(exist_ok=True)
     stem = f"{dataset}__{levels[-1]}"
@@ -137,7 +143,8 @@ def report(dataset: str, column: str, terms: list[str], state: Path, table, refr
             hits = [h for h in hits if h["how"] == "exact"]
         lines.append(f"\n### {term}: {found}")
         if log:                  # a word naming a block stays open: the analyst picks the whole block or members
-            block = found == "USE" and hits[0]["depth"] < len(levels) - 1
+            selector = any(hits and hits[0]["level"] in g for g in connectors.datasets()[dataset].required)
+            block = found == "USE" and hits[0]["depth"] < len(levels) - 1 and not selector   # RWA: chosen, not narrowed
             options = ([f"{hits[0]['level']} = {hits[0]['value']} (whole block)",
                         f"some {levels[-1]} values of it: {_members(hits[0]['block'])}"] if block else
                        [f"{h['level']} = {h['value']}" for h in hits])

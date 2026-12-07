@@ -30,12 +30,14 @@ commands print, one command per stage.
 1. **Setup.** `start` prints `SETUP:`. Not READY: pass on its steps. Sign-in, installs, `kit init` and the coding
    tool's settings are the analyst's, outside this chat (02-setup). Never run `kit.py broker` or `signin-test`,
    never ask for or type a password.
-2. **Agree the request**: measure, date or period ("latest" is a date; a change needs the period it compares),
-   slice. Missing: ask with numbered choices, never pick yourself. Names come from `start`'s Names lines; open
-   names follow its `OPEN NAMES` order: one more `start` with every lookup and `--profile` (before it, one line:
-   `Check in this lookup:` the columns, words and datasets), then one message to the analyst. Dates come from the
-   profile. Never search, list or open files to find a name, map one yourself or drop a word silently. Offer to
-   remember a confirmed meaning in `glossary.md` (only if they agree).
+2. **Agree the request**: measure, dates, slice. Missing or relative ("lately", "last quarter", "recently"):
+   offer the profile's dates (with their version) as numbered choices; never pick yourself. Names come from
+   `start`'s Names lines; open names follow its `OPEN NAMES` order: one more `start` with every lookup and
+   `--profile` (it caches small data dictionaries, so later names need no lookup; before it: `Check in this
+   lookup:` the columns, words, datasets), then one message with every open
+   question (names and dates). After the answers, send the whole request as bullets and wait for "agree" before
+   `kit.py new`. Never search, list or open files to find a name, map one yourself or drop a word silently.
+   Offer to remember a confirmed meaning in `glossary.md` (only if they agree).
 3. **Script.** `kit.py new` prints the script and its rules: write every cell in one edit, after one line
    `Check in this edit:` (the step, dates, slice, filter values). Then `kit.py check`. `CHECK FAILED` is your work:
    fix all of it in one edit, check again. `CHECK PASSED`: send its message as written and stop. Run only after the

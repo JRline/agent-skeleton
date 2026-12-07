@@ -6,6 +6,7 @@ date_column: as_of_date
 required_filters: `partition_key`, `entity` (or GROUP BY).
 default_filters: partition_key = 'FY2025' AND entity = 'DemoBank Group'
 dimensions: portfolio_code; approach; rating_grade
+dictionary: credit_exposures_dims
 ---
 ### Grain and keys
 - One row per `partition_key` x `as_of_date` x `entity` x `portfolio_code` x `approach` x `rating_grade`. Values:

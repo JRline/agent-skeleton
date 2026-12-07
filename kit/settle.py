@@ -153,6 +153,13 @@ def known_values(state: Path, workspace: Path | None) -> dict[tuple[str, str], s
                 if col.lower() in cols:
                     for v in values:
                         add(ds_name, col, v)
+    from . import profile
+    for name in connectors.datasets():                  # the whole dictionary today's profile cached
+        frame = profile.dictionary(state, name)
+        for col in (c for c in (frame.columns if frame is not None else []) if c.lower() in dims.get(name, set())):
+            for value in frame[col].unique():
+                if value:
+                    add(name, col, value)
     for path in (state / "lookups").glob("*.csv") if (state / "lookups").is_dir() else []:
         dataset = path.stem.split("__")[0]
         with path.open(newline="", encoding="utf-8") as f:
@@ -175,11 +182,16 @@ def value_problems(sql: str, known: dict[tuple[str, str], set[str]]) -> list[str
     used = [t.name for t in tree.find_all(exp.Table) if t.name in dims]
     problems = []
     for node in tree.find_all(exp.EQ, exp.NEQ, exp.In):
-        col = next((c for c in node.find_all(exp.Column)), None)
+        if isinstance(node, exp.In):
+            col = node.this if isinstance(node.this, exp.Column) else None
+            items = [] if node.args.get("query") else node.expressions
+        else:                                    # this comparison's own sides, never a subquery's literals
+            col = next((s for s in (node.this, node.expression) if isinstance(s, exp.Column)), None)
+            items = [s for s in (node.this, node.expression) if not isinstance(s, exp.Column)]
         if col is None:
             continue
-        literals = [lit.this for lit in node.find_all(exp.Literal)
-                    if lit.is_string and not lit.this.startswith("{")]     # `{x}`: filled in at run time
+        literals = [lit.this for lit in items if isinstance(lit, exp.Literal)
+                    and lit.is_string and not lit.this.startswith("{")]     # `{x}`: filled in at run time
         owners = [d for d in used if col.name.lower() in dims[d]]
         for value in literals:
             for dataset in owners:
@@ -222,8 +234,29 @@ def extract_limit(text: str) -> tuple[int, str, list[str]]:
     return max(n, MAX_ROWS), reason, []
 
 
+def extract_fit(limit: int, reason: str, sizes: list[int]) -> list[str]:
+    """A declared large extract asks for about what its queries need, not an arbitrary ceiling: more than twice the
+    largest estimate is refused with the number to declare (the analyst approves a size, not a blank cheque)."""
+    if not reason or not sizes:
+        return []
+    need = max(sizes)
+    if need <= MAX_ROWS:
+        return [f"Large extract: the queries are estimated at about {need:,} rows, within the usual "
+                f"{MAX_ROWS:,}: remove the `Large extract:` line."]
+    if limit > 2 * need:
+        fit = (need + 999) // 1000 * 1000
+        return [f"Large extract: up to {limit:,} rows is far more than the queries need (about {need:,}): declare "
+                f"`Large extract: up to {fit:,} rows ({reason})` and confirm that size with the analyst."]
+    return []
+
+
 def _cache_rows(state: Path, dataset: str, levels: list[str], need: int) -> list[dict] | None:
-    """The dictionary rows of a hierarchy down to level `need` (any lookup at that level or deeper), or None."""
+    """The dictionary rows of a hierarchy down to level `need` (any lookup at that level or deeper, or the whole
+    dictionary today's profile cached), or None."""
+    from . import profile
+    whole = profile.dictionary(state, dataset)
+    if whole is not None and set(levels) <= set(whole.columns):
+        return whole[levels].drop_duplicates().to_dict("records")
     for col in levels[need:]:
         path = state / "lookups" / f"{dataset}__{col}.csv"
         if path.is_file():
@@ -304,7 +337,7 @@ def _date_range(where, mine, column: str) -> tuple[str | None, str | None]:
     return lo, hi
 
 
-def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
+def size_problems(sql: str, state: Path, limit: int = MAX_ROWS, sizes: list | None = None) -> list[str]:
     """Queries that would return the dataset at fine granularity: estimated per hierarchy at the deepest level grouped
     and within its filters, times the dates and other columns grouped. Sizes come from the dictionary, never a guess:
     a lookup of the level (exact), else the dataset's profile (kit/profile.py, from its small views). A level or a
@@ -394,6 +427,8 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
         estimate = 1
         for _, n in factors:
             estimate *= n
+        if sizes is not None:
+            sizes.append(estimate)
         if estimate > limit:
             how = " × ".join(f"{name} {n:,}" for name, n in factors)
             problems.append(f"this query on {ds.name} would return about {estimate:,} rows ({how}), more than "

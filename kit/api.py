@@ -115,13 +115,15 @@ def check(script: str) -> dict:
     problems += extract_problems
     if not problems:         # names settled before the query: known values only (A), no open words (B)
         known = settle.known_values(state_dir(), runs_dir().parent)
+        sizes: list[int] = []
         problems += [f"line {s['line']}: {p}" for s in runner.plan(text) if s["op"] == "run_sql" and s["literal"]
                      for p in settle.value_problems(s["text"], known)
-                     + settle.size_problems(s["text"], state_dir(), limit)
+                     + settle.size_problems(s["text"], state_dir(), limit, sizes)
                      + settle.scan_problems(s["text"])]
         problems += [f"line {s['line']}: {p}" for s in runner.plan(text) if s.get("template")   # values typed into
                      for p in settle.value_problems(runner.parsable(s["template"]), known)]      # a built query
         problems += settle.open_problems(text, state_dir())
+        problems += settle.extract_fit(limit, extract, sizes)
     rel = _display(path)
     if problems:
         (path.parent / CHECKED).unlink(missing_ok=True)
@@ -212,23 +214,29 @@ def run(script: str, plan: str | None = None, fresh: bool = False) -> dict:
     record = runner.run(path, fresh)
     answer_file = path.parent / ANSWER_FILE
     shared = path.parent / standalone.FILE
-    drawn, problems = 0, []
+    drawn, problems, notes = 0, [], []
     if record.get("answer"):
         text = path.read_text()
         title, request = header(text)
-        drawn, problems = _write_page(path, record, text)
+        drawn, problems, notes = _write_page(path, record, text)
         shared.write_text(standalone.build(text, title, request, _display(path), record["run"]))
     else:                       # never leave an older run's answer, or its copy, looking like this one's
         answer_file.unlink(missing_ok=True)
+        (path.parent / "answer.xlsx").unlink(missing_ok=True)
         shared.unlink(missing_ok=True)
     shown = _display(answer_file) if record.get("answer") else None
+    workbook = path.parent / "answer.xlsx"
+    how = open_hint(answer_file) if shown else ""
+    if shown and workbook.is_file():
+        how += (f" The tables are also in `{_display(workbook)}`, one sheet each with an About sheet: open it in "
+                "Excel." + "".join(f" ({n})" for n in notes))
     if record.get("answer"):
         _session.update(state_dir(), stage=4, script=_display(path), state=f"answered (run {record['run']})")
     else:
         _session.update(state_dir(), stage=3, script=_display(path), state=f"run {record['run']} {record['status']}: "
                         "fix the cell the report names, then check again")
     return {"status": record["status"], "record": record,
-            "report": runner.report(record, shown, open_hint(answer_file) if shown else "", drawn, problems)}
+            "report": runner.report(record, shown, how, drawn, problems)}
 
 
 def page(script: str) -> str:
@@ -242,7 +250,7 @@ def page(script: str) -> str:
     if not record.get("answer"):
         raise ValueError(f"Run {record['run']} of {_display(path)} gave no answer, so there is no page to draw.")
     ran = run_dir / "history" / f"{record['run']:03d}.py"
-    drawn, problems = _write_page(path, record, (ran if ran.is_file() else path).read_text())
+    drawn, problems, notes = _write_page(path, record, (ran if ran.is_file() else path).read_text())
     answer_file = run_dir / ANSWER_FILE
     lines = [f"Rebuilt `{_display(answer_file)}` from run {record['run']} "
              f"({drawn} chart{'s' * (drawn != 1)}; nothing was run). {open_hint(answer_file)}"]
@@ -253,11 +261,15 @@ def page(script: str) -> str:
     return "\n".join(lines)
 
 
-def _write_page(path: Path, record: dict, text: str) -> tuple[int, list[str]]:
-    """answer.html for a run (kit run and kit page share this): how many charts it drew and page.json's problems."""
+def _write_page(path: Path, record: dict, text: str) -> tuple[int, list[str], list[str]]:
+    """answer.xlsx and answer.html for a run (kit run and kit page share this): how many charts the page drew, and
+    page.json's problems and the workbook's notes (a table too long for a sheet)."""
+    from . import excel
+    title, request = header(text)
+    _, notes = excel.write(path.parent, record, title, request, _display(path))
     html, drawn, problems = pages.answer_page(record, path.parent, text, _display(path))
     (path.parent / ANSWER_FILE).write_text(html)
-    return drawn, problems
+    return drawn, problems, notes
 
 
 def _display(path: Path) -> str:

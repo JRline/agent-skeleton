@@ -33,6 +33,7 @@ class Name:
     where: str          # dataset, or the glossary it came from
     context: str        # the documentation line, for the agent to read
     alias: str = ""     # for a glossary line: the alias that matched
+    exact_only: bool = False   # a code ("CIB-CL-RF"): only its exact spelling matches, never a word inside it
 
 
 def norm(text: str) -> str:
@@ -40,7 +41,8 @@ def norm(text: str) -> str:
 
 
 def _words(text: str) -> list[str]:
-    return [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in norm(text).split()]   # Markets ~ Market
+    return [w[:-3] + "y" if len(w) > 4 and w.endswith("ies") else w[:-1] if len(w) > 3 and w.endswith("s") else w
+            for w in norm(text).split()]          # Markets ~ Market, counterparties ~ counterparty
 
 
 def read_glossary(path: Path, where: str) -> list[Name]:
@@ -86,6 +88,29 @@ def glossary_files(workspace: Path | None) -> list[tuple[str, Path]]:
     return [(where, path) for where, path in files if path.is_file()]
 
 
+def cached_dictionaries(workspace: Path | None) -> list[Name]:
+    """Every value of every data dictionary today's profiles cached (kit/profile.py), as names: a business line in
+    <dataset>.<column>, with its path. A word is then checked against the data itself, with no query. Codes (with a
+    digit or a dash, no space) match only exactly."""
+    if workspace is None:
+        return []
+    from . import profile
+    out, state = [], workspace / ".kit"
+    for name, ds in connectors.datasets().items():
+        frame = profile.dictionary(state, name)
+        if frame is None:
+            continue
+        for levels in ds.dimensions:
+            cols = [c for c in levels if c in frame.columns]
+            for i, col in enumerate(cols):
+                for path in frame[cols[: i + 1]].drop_duplicates().itertuples(index=False):
+                    value = path[-1]
+                    if value:
+                        code = " " not in value and bool(re.search(r"[\d_-]", value))
+                        out.append(Name(value, f"{name}.{col}", " > ".join(path), exact_only=code))
+    return out
+
+
 def glossaries(workspace: Path | None) -> list[Name]:
     return [n for where, path in glossary_files(workspace) for n in read_glossary(path, f"glossary ({where})")]
 
@@ -103,6 +128,8 @@ def match(term: str, name: Name) -> str | None:
         return None
     if t == p or t.replace(" ", "") == p.replace(" ", ""):
         return "exact"
+    if name.exact_only:
+        return None
     if len(t) >= 2 and " " not in t and len(p.split()) > 1 and t == _initials(name.text):
         return "initials"
     if set(_words(term)) <= set(_words(name.text)) and len(p.split()) <= 4:     # a name, not a sentence
@@ -114,23 +141,26 @@ def match(term: str, name: Name) -> str | None:
 
 def find(terms: list[str], workspace: Path | None = None) -> list[dict]:
     """For each term: its candidates (best first, one per name and dataset) and a verdict."""
-    names = glossaries(workspace) + documented()
+    names = glossaries(workspace) + cached_dictionaries(workspace) + documented()
     results = []
     for term in terms:
         hits, seen = [], set()
         for name in names:
             how = match(term, name)
-            key = (norm(name.text), name.where)
+            key = (norm(name.text), name.where.split(".")[0])     # once per dataset: the dictionary's hit first
             if how and key not in seen:
                 seen.add(key)
                 hits.append({"how": how, "name": name.text, "where": name.where, "context": name.context})
+        dictionaries = {h["where"].split(".")[0] for h in hits if "." in h["where"]}
+        hits = [h for h in hits if h["where"] not in dictionaries]   # a cached dictionary outranks its docs' prose
         hits.sort(key=lambda h: (HOW.index(h["how"]), len(h["name"].split())))    # then the shortest names
         sure = [h for h in hits if h["how"] in SURE]
         glossed = [h for h in hits if h["how"] == "glossary"]       # a curated meaning settles the word, even when
         if glossed and len({norm(h["name"]) for h in glossed}) == 1:    # the documentation also uses it ("CLOSED")
             sure = glossed
         best = sure or hits
-        if sure and len({norm(h["name"]) for h in sure}) == 1:
+        places = {h["where"] for h in sure if "." in h["where"]}   # the same value in two dictionaries: ask which
+        if sure and len({norm(h["name"]) for h in sure}) == 1 and len(places) <= 1:
             verdict = "USE"
         elif hits:
             verdict = "ASK"

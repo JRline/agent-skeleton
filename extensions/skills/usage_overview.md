@@ -6,7 +6,7 @@ when_to_use: Only when the user asks to profile, summarise or describe the usage
 ---
 ## Steps
 1. describe_dataset for the dataset: it gives the grain, the required filters and their values, the hierarchies, the measures and the partitions (partition_key). Most of the summary comes from here, with no query.
-2. One sql_query on the latest partition only (partition_key = the newest listed), all other required filters at their recommended values except those you GROUP BY: MIN(as_of_date), MAX(as_of_date) and COUNT(DISTINCT as_of_date) per resource (resource), scenario and version. Never scan every partition or every row to check quality. save_as loaded_dates.
+2. One sql_query on usage_limits_dates (the small dates view, never the fact table): MIN(as_of_date), MAX(as_of_date) and COUNT(DISTINCT as_of_date) per partition_key, resource, scenario, version and method. save_as loaded_dates.
 3. One sql_query at the latest CLOSED date of each resource from step 2 (as_of_date IN those dates), USED and ALLOC, method BOOKED: SUM(amount) per resource, scenario and division, keeping as_of_date in the result. save_as totals_by_division.
 4. Give the final answer from the documentation and the two tables.
 

@@ -31,31 +31,95 @@ def _same(a: str, b: str) -> bool:
     return names.norm(a) == names.norm(b)
 
 
-def _datasets(skill, results: list[dict]) -> list[str]:
-    """The datasets this request uses: the skill's when it names them (the skill decides the data, as the layers
-    say), else those the request's names were found in."""
+def _columns_named(request: str) -> list[str]:
+    """Datasets whose dimension columns the request names (a counterparty column, say):
+    a breakdown the request asks for brings in the dataset that has it, even when no value names it. Small views
+    (a dictionary or dates view) are left out: they serve their dataset."""
     known = connectors.datasets()
+    views = {d.dictionary for d in known.values()} | {d.dates.split(" by ")[0].strip() for d in known.values()}
+    words = set(names._words(request))
+    out = []
+    for name, ds in known.items():
+        if name in views:
+            continue
+        cols = {t for levels in ds.dimensions for c in levels for t in names._words(c.replace("_", " "))}
+        own = cols - {t for other, o in known.items() if other != name and other not in views
+                      for levels in o.dimensions for c in levels for t in names._words(c.replace("_", " "))}
+        if words & own:                                      # a column word only this dataset has
+            out.append(name)
+    return out
+
+
+def _datasets(skill, results: list[dict], request: str = "") -> list[str]:
+    """The datasets this request uses: the skill's when it names them (the skill decides the data, as the layers
+    say), else those the request's names were found in; plus any dataset whose own columns the request names."""
+    known = connectors.datasets()
+    extra = _columns_named(request) if request else []
     if skill and skill.datasets:
-        return [d for d in skill.datasets if d in known]
+        return list(dict.fromkeys([d for d in skill.datasets if d in known] + extra))
     found = []
     for r in results:
         for h in r["hits"]:
-            if h["where"] in known and h["where"] not in found:
-                found.append(h["where"])
-    return [d for d in found if d in known]
+            where = h["where"].split(".")[0]                 # "<dataset>.<column>": a cached dictionary
+            if where in known and where not in found:
+                found.append(where)
+    return list(dict.fromkeys([d for d in found if d in known] + extra))
 
 
-def _names(results: list[dict], used: list[str]) -> list[str]:
-    """One line per word: what it became, or its candidates; matches in the datasets this request uses first."""
+def _block(r: dict, state: Path) -> None:
+    """A word that names a node holding several members (a business line of two products) is a question, not an
+    answer: the whole block, or some of its members. Read from the cached dictionary; marks the result ASK."""
+    if r["verdict"] != "USE" or not r["hits"] or "." not in r["hits"][0]["where"]:
+        return
+    dataset, column = r["hits"][0]["where"].split(".", 1)
+    ds = connectors.datasets().get(dataset)
+    frame = _profile.dictionary(state, dataset)
+    levels = ds.hierarchy(column) if ds else []
+    full = next((h for h in (ds.dimensions if ds else []) if column in h), [])
+    if frame is None or not levels or len(full) <= len(levels):
+        return
+    if any(column in group for group in ds.required):   # a measure selector (resource): chosen, never narrowed
+        return
+    child = full[len(levels)]
+    members = sorted(set(frame.loc[frame[column] == r["hits"][0]["name"], child]))
+    if len(members) > 1:
+        r["verdict"] = "ASK"
+        r["block"] = {"column": column, "value": r["hits"][0]["name"], "child": child, "members": members}
+
+
+def _holds(hit: dict, state: Path) -> str:
+    """For a candidate that is a node in a cached dictionary: how many members it holds (", a block of 2 product")."""
+    if "." not in hit["where"]:
+        return ""
+    dataset, column = hit["where"].split(".", 1)
+    ds, frame = connectors.datasets().get(dataset), _profile.dictionary(state, dataset)
+    full = next((h for h in (ds.dimensions if ds else []) if column in h), [])
+    if frame is None or column not in full or full.index(column) + 1 >= len(full):
+        return ""
+    child = full[full.index(column) + 1]
+    n = frame.loc[frame[column] == hit["name"], child].nunique()
+    return f", a block of {n} {child}" if n > 1 else ""
+
+
+def _names(results: list[dict], used: list[str], state: Path | None = None) -> list[str]:
+    """One line per word: what it became, or its candidates; matches in the datasets this request uses first, and
+    only those when there are any (a word in another dataset's notes is not a candidate for this request)."""
     lines = []
     for r in results:
-        hits = r["hits"]
-        if r["verdict"] == "USE":
+        mine = [h for h in r["hits"] if h["where"].split(".")[0] in used or h["where"].startswith("glossary")
+                or "." in h["where"]]          # a value in any cached dictionary is real; another dataset's prose is not
+        hits = mine if used and mine else r["hits"]
+        if r.get("block"):
+            b = r["block"]
+            shown = ", ".join(b["members"][:8]) + (f" (+{len(b['members']) - 8} more)" if len(b["members"]) > 8 else "")
+            lines.append(f"- {r['term']} → ? BLOCK: {b['column']} = '{b['value']}' holds {len(b['members'])} "
+                         f"{b['child']} values ({shown}): the whole block, or some of them?")
+        elif r["verdict"] == "USE":
             h = hits[0]
             where = h["where"] if h["how"] != "glossary" else h["where"].replace("glossary ", "")
             lines.append(f"- {r['term']} → {h['name']} ({h['how']}, {where})")
         elif hits:
-            options = "; ".join(f"{h['name']} ({h['where']})" for h in hits)
+            options = "; ".join(f"{h['name']} ({h['where']}{_holds(h, state)})" for h in hits)
             lines.append(f"- {r['term']} → ? ASK: {options}")
         else:
             near = f" Closest: {', '.join(r['nearest'])}." if r["nearest"] else ""
@@ -69,9 +133,26 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
     specs = [_brief.parse_lookup(s) for s in lookups]        # a mistyped spec fails before anything is read
     terms = list(dict.fromkeys(extra_names + _brief.request_names(request, workspace)))
     results = names.find(terms, workspace) if terms else []
-    used = _datasets(skill, results)
+    used = _datasets(skill, results, request)
+    if profile and terms:              # read the profiles (and small dictionaries) first: the names use them
+        known = connectors.datasets()
+        words = {}            # dataset -> the request's words pointing at it, each worth 1/(datasets it points at):
+        for r in results:     # "VaR" (one dataset) outweighs "RWA" (three)
+            hit = {h["where"].split(".")[0] for h in r["hits"]} & set(known)
+            for d in hit:
+                words[d] = words.get(d, 0) + 1 / len(hit)
+        named = sorted(words, key=lambda d: -words[d])
+        for name in list(dict.fromkeys(used + named))[:3]:
+            try:
+                _profile.read(name, state)
+            except (ValueError, OSError):
+                pass                       # reported below, where the profile is shown
+        results = names.find(terms, workspace)
+        used = _datasets(skill, results, request)
     for r in results:                  # matches in this request's datasets (and glossaries) first
-        r["hits"] = sorted(r["hits"], key=lambda h: h["where"] not in used and not h["where"].startswith("glossary"))
+        r["hits"] = sorted(r["hits"], key=lambda h: (h["where"].split(".")[0] not in used
+                                                     and not h["where"].startswith("glossary"), "." not in h["where"]))
+        _block(r, state)
         log(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
             r["hits"][0]["how"] if r["hits"] else "")
     out = ["## 1. Meaning in the data (documentation, glossaries and lookups)", ""]
@@ -80,9 +161,12 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
             out += [connectors.dataset_doc(name), ""]
         rest = [d for d in sorted(connectors.datasets()) if d not in used[:DATASETS_SHOWN]]
         if rest:
-            out.append(f"Other datasets (`{command} describe <dataset>` for one): " + ", ".join(rest) + ".")
+            known = connectors.datasets()
+            views = {d.dictionary for d in known.values()} | {d.dates.split(" by ")[0].strip() for d in known.values()}
+            out += [f"Other datasets (`{command} describe <dataset>` for one):"] + [
+                f"- {d}: {known[d].description}" for d in rest if d not in views]
     out += ["", "Names in the request:",
-            *(_names(results, used) or ["(none: pass names with --names if the request has any)"])]
+            *(_names(results, used, state) or ["(none: pass names with --names if the request has any)"])]
     for name in used[:DATASETS_SHOWN]:                  # the shape of the data: read with --profile, then kept
         try:
             prof = _profile.read(name, state) if profile else _profile.cached(state, name)
@@ -102,7 +186,15 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
             out += ["", f"### Lookup {dataset}.{column}", "", f"! {e}"]
     open_words = [e["term"] for e in settle.pending(state)
                   if e["verdict"] != "USE"]
-    if open_words:
+    named = list(dict.fromkeys(used + [h["where"].split(".")[0] for r in results for h in r["hits"]
+                                       if "." in h["where"]]))
+    checked = [d for d in named if _profile.dictionary(state, d) is not None]
+    if open_words and used and set(used) <= set(checked):   # every dictionary this request uses is cached
+        out += ["", f"OPEN NAMES: {', '.join(open_words)}. They were checked against the whole data dictionary of "
+                f"{', '.join(checked)} (cached by today's profile), so no lookup is needed: ask the analyst about all "
+                "of them in one message, with the candidates above as numbered choices. Do not search, list or open "
+                "files to find a name."]
+    elif open_words:
         out += ["", f"OPEN NAMES: {', '.join(open_words)}. {names.SETTLE_ORDER}"]
     return out, open_words
 

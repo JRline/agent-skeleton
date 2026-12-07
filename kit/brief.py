@@ -28,7 +28,14 @@ COMMON = {"what", "how", "why", "show", "give", "list", "which", "the", "is", "a
           "a", "an", "each", "every", "over", "as", "with", "per", "all", "any", "this", "that", "it", "its", "be",
           "was", "were", "has", "have", "into", "out", "up", "chart", "graph", "plot", "table", "since", "between",
           "extract", "export", "compare", "summarise", "summarize", "get", "find", "calculate", "compute", "draw",
-          "break", "analyse", "analyze", "check", "explain", "tell", "pull", "download", "load", "make", "build"}
+          "break", "analyse", "analyze", "check", "explain", "tell", "pull", "download", "load", "make", "build",
+          "excel", "csv", "xlsx", "pdf", "html", "workbook", "spreadsheet", "file", "report", "page", "dashboard",
+          "also", "then", "just", "only", "look", "doing", "going", "stuff", "things", "fine", "ok", "okay", "need",
+          "want", "like", "about", "should", "would", "will", "there", "here", "what's", "how's", "much", "many"}
+TIME = {"latest", "lately", "recent", "recently", "now", "today", "yesterday", "current", "currently", "last",
+        "previous", "prior", "next", "day", "days", "week", "weeks", "month", "months", "quarter", "quarters",
+        "year", "years", "daily", "monthly", "quarterly", "yearly", "end", "start", "trend", "ytd", "mtd", "qtd"}
+LOOSE = ("glossary", "exact", "initials", "word")      # a lowercase word counts only on these, never on close spelling
 PERIOD = re.compile(r"^(FY\d{2,4}(Q[1-4]|H[12])?|Q[1-4]|H[12]|\d{4}(-\d{2}){0,2})$", re.I)   # dates: rule 01
 
 
@@ -41,15 +48,26 @@ def request_names(request: str, workspace: Path | None) -> list[str]:
         while words and words[0].lower() in COMMON:
             words = words[1:]
         words = [w for w in words if not PERIOD.match(w.strip(".,"))]
-        if words:
+        if len(words) > 1 and names.find([" ".join(words)], workspace)[0]["verdict"] == "NOT FOUND":
+            found += words                      # "IRB RWA": two names side by side, not one phrase
+        elif words:
             found.append(" ".join(words))
     text = f" {names.norm(request)} "
     for alias in {n.alias for n in names.glossaries(workspace)}:
         if f" {names.norm(alias)} " in text and alias.lower() not in (f.lower() for f in found):
             found.append(alias)
-    first = re.match(r"\s*([A-Z][\w-]*)", request)        # capitalised only because it starts the sentence:
-    if first and first.group(1) in found and names.find([first.group(1)], workspace)[0]["verdict"] == "NOT FOUND":
-        found.remove(first.group(1))                      # a verb ("Extract ..."), not a name, when nothing matches
+    for first in re.findall(r"(?:^|[.?!;]\s+)([A-Z][\w-]*)", request):   # capitalised only because a sentence
+        if first in found and names.find([first], workspace)[0]["verdict"] == "NOT FOUND":   # starts with it:
+            found.remove(first)                           # a verb ("Extract ...", "Also ..."), not a name
+    columns = {t for ds in connectors.datasets().values() for levels in ds.dimensions for c in levels
+               for t in names._words(c.replace("_", " "))}     # "business line", "product": the breakdown, not a name
+    columns |= {t for name in connectors.datasets() for t in names._words(name.replace("_", " "))}   # a dataset
+    lower = {w for w in re.findall(r"\b[a-z][a-z&-]{3,}\b", request)
+             if w not in COMMON and w not in TIME and names.norm(w) not in {names.norm(f) for f in found}
+             and not set(names._words(w)) & columns}
+    for result in names.find(sorted(lower), workspace) if lower else []:   # "loans": a business word in lower case
+        if result["verdict"] != "NOT FOUND" and any(h["how"] in LOOSE for h in result["hits"]):
+            found.append(result["term"])
     seen, out = set(), []
     for f in found:
         if names.norm(f) and names.norm(f) not in seen:

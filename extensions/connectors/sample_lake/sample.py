@@ -270,6 +270,53 @@ def generate_credit(usage: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values(["as_of_date", "portfolio_code", "approach", "rating_grade"])
 
 
+SECTORS = {"Shipping": ["Kestrel Shipping", "Northwind Carriers", "Halcyon Maritime"],
+           "Real estate": ["Amberfield Estates", "Larchmont Properties", "Ostara Land"],
+           "Manufacturing": ["Corvid Industries", "Bellmere Works", "Tamsin Machinery", "Quillon Plastics"],
+           "Retail": ["Marlowe Stores", "Pennant Retail", "Ivory Lane Outlets"],
+           "Utilities": ["Greyfen Power", "Solvay Waterworks"],
+           "Technology": ["Lumen Arc", "Byteforge Systems", "Nimbus Grid"]}
+
+
+def generate_detail(usage: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Daily credit RWA by counterparty (`credit_detail`): each credit series of usage_limits (USED, CLOSED, BOOKED,
+    the credit components, per product, location and component) split over a stable set of counterparties, so the
+    detail adds up exactly to usage_limits on the shared keys. The year's largest day-on-day credit increase is
+    given to one counterparty from that day on: the time series shows when, the detail shows who. Returns the
+    table and that event (for tests)."""
+    rng = np.random.default_rng(20251117)
+    names = [(sector, n) for sector, ns in SECTORS.items() for n in ns]
+    src = usage[(usage.scenario == "USED") & (usage.version == "CLOSED") & (usage.method == "BOOKED")
+                & usage.component_code.isin(CREDIT_CODES)][["as_of_date", "product_id", "location", "component_code",
+                                                            "amount"]]
+    keys = ["product_id", "location", "component_code"]
+    src = src.sort_values(keys + ["as_of_date"])
+    src["jump"] = src.groupby(keys)["amount"].diff()
+    top = src.loc[src["jump"].idxmax()]
+    event = {"as_of_date": top.as_of_date, "product_id": top.product_id, "location": top.location,
+             "component_code": top.component_code, "jump": float(top.jump), "counterparty": "Kestrel Shipping"}
+    rows = []
+    for key, series in src.groupby(keys):
+        picks = rng.choice(len(names), size=int(rng.integers(4, 8)), replace=False)
+        cps = [names[i] for i in picks]
+        hit = key == (event["product_id"], event["location"], event["component_code"])
+        if hit and ("Shipping", "Kestrel Shipping") not in cps:
+            cps[0] = ("Shipping", "Kestrel Shipping")
+        weights = rng.dirichlet(np.ones(len(cps)) * 2)
+        for r in series.itertuples():
+            extra = event["jump"] if hit and r.as_of_date >= event["as_of_date"] else 0.0
+            parts = np.floor((r.amount - extra) * weights)
+            parts[-1] += (r.amount - extra) - parts.sum()            # integers that add up to the usage amount
+            for (sector, name), rwa in zip(cps, parts):
+                rwa = rwa + (extra if name == "Kestrel Shipping" and hit else 0.0)
+                if rwa:
+                    rows.append({"partition_key": PARTITION, "as_of_date": r.as_of_date, "entity": ENTITY,
+                                 "currency": CURRENCY, "product_id": r.product_id, "location": r.location,
+                                 "component_code": r.component_code, "sector": sector, "counterparty_name": name,
+                                 "counterparty_id": "CP" + str(1000 + names.index((sector, name))), "rwa": float(rwa)})
+    return pd.DataFrame(rows).sort_values(["as_of_date", "product_id", "location", "counterparty_id"]), event
+
+
 def generate_market() -> pd.DataFrame:
     """Daily VaR, stressed VaR and expected shortfall by trading desk (JPY millions): the market risk system's view,
     for the market_lake connector. Sized like each desk's market risk RWA, but its own numbers."""
@@ -297,8 +344,17 @@ def write(path: Path = OUT) -> pd.DataFrame:
     df = generate()
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, float_format="%.0f")
-    generate_credit(df).to_csv(path.parent / "credit_exposures.csv", index=False, float_format="%.0f")
+    credit = generate_credit(df)
+    credit.to_csv(path.parent / "credit_exposures.csv", index=False, float_format="%.0f")
+    credit[["portfolio_code", "approach", "rating_grade"]].drop_duplicates().sort_values(
+        ["portfolio_code", "approach", "rating_grade"]).to_csv(path.parent / "credit_exposures_dims.csv", index=False)
     views(df, path.parent)
+    detail, _ = generate_detail(df)
+    detail.to_csv(path.parent / "credit_detail.csv", index=False, float_format="%.0f")
+    detail[["sector", "counterparty_name", "counterparty_id", "product_id", "location", "component_code"]] \
+        .drop_duplicates().to_csv(path.parent / "credit_detail_dims.csv", index=False)
+    detail[["partition_key", "entity", "as_of_date"]].drop_duplicates() \
+        .to_csv(path.parent / "credit_detail_dates.csv", index=False)
     return df
 
 

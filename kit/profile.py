@@ -27,6 +27,8 @@ from agent import connectors, datalake
 from . import private_folder, runner
 
 FRESH_S = 24 * 3600
+VERSION = 3                 # what a profile holds; one cached by an older kit is read again (it may lack a count)
+DICT_MAX = 20_000           # a dictionary view this small is cached whole: name lookups then send no query
 
 
 def _dataset(name: str):
@@ -111,7 +113,8 @@ def cached(state: Path, name: str) -> dict | None:
         prof = json.loads(path.read_text()) if path.is_file() else None
     except (OSError, ValueError):
         return None
-    return prof if prof and time.time() - prof.get("at", 0) <= FRESH_S else None
+    fresh = prof and prof.get("v") == VERSION and time.time() - prof.get("at", 0) <= FRESH_S
+    return prof if fresh else None
 
 
 def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> dict:
@@ -125,7 +128,7 @@ def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> d
     folder.mkdir(parents=True, exist_ok=True)
     ds, _ = _dataset(name)
     scanned = [part for part, sql in queries.items() if f" FROM {ds.name}" in sql + " "]
-    prof = {"dataset": name, "at": time.time(), "queries": queries, "levels": {}, "dates": [], "by": [],
+    prof = {"v": VERSION, "dataset": name, "at": time.time(), "queries": queries, "levels": {}, "dates": [], "by": [],
             "scanned": scanned if scan else None}
     started = time.monotonic()
     if "levels" in queries:
@@ -137,6 +140,15 @@ def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> d
         prof["levels"] = {c: int(df[c].max() if numeric(df[c]) else df[c].nunique()) for c in df.columns if c in dims}
         if "paths_in_use" in df.columns:              # the view's rows: every combination of the hierarchies in use
             prof["paths"] = int(df["paths_in_use"].max())
+            if prof["paths"] <= DICT_MAX:             # small: keep the whole dictionary (names only), one query
+                columns = list(dims)
+                view = connectors.datasets()[ds.dictionary]
+                where = f" WHERE {view.defaults}" if view.defaults else ""
+                sql = f"SELECT {', '.join(columns)} FROM {view.name}{where} GROUP BY {', '.join(columns)}"
+                datalake.check_required_filters(sql, datalake.required_filters())
+                runner.send(sql, folder / f"{name}__dictionary.csv")
+                prof["queries"]["dictionary"] = sql
+                prof["dictionary"] = {"rows": prof["paths"], "columns": columns}
     if "dates" in queries:
         out = folder / f"{name}__dates.csv"
         runner.send(queries["dates"], out)
@@ -146,6 +158,17 @@ def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> d
     prof["seconds"] = round(time.monotonic() - started, 2)
     _path(state, name).write_text(json.dumps(prof, indent=1))
     return prof
+
+
+def dictionary(state: Path, name: str):
+    """The dataset's whole dictionary (a DataFrame of names, one row per path in use) when today's profile cached
+    it, else None. Reads nothing from the data source."""
+    import pandas as pd
+    prof = cached(state, name)
+    path = _path(state, name).parent / f"{name}__dictionary.csv"
+    if not prof or not prof.get("dictionary") or not path.is_file():
+        return None
+    return pd.read_csv(path, dtype=str, keep_default_na=False)
 
 
 def level_count(prof: dict | None, column: str) -> int | None:
@@ -205,6 +228,9 @@ def report(name: str, prof: dict, table) -> str:
     if prof["levels"]:
         for levels in ds.dimensions:
             lines.append("- " + " > ".join(f"{c} {prof['levels'].get(c, '?')}" for c in levels))
+        if prof.get("dictionary"):
+            lines.append(f"- Data dictionary cached ({prof['dictionary']['rows']:,} paths): names are checked against "
+                         "it with no query and no lookup.")
     else:
         lines.append(f"- Levels: not profiled (no dictionary view). `kit.py profile {name} --scan` reads them from the "
                      "dataset once, within its default filters: ask the analyst first; or look one level up.")

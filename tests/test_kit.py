@@ -713,7 +713,13 @@ class Lookup(ScriptTestCase):
         self.assertEqual(levels[-1], "product")
         self.assertEqual(source, "usage_limits_dims")                    # its dictionary view: no scan of the facts
         self.assertIn("GROUP BY book_total, division, business_line, product", sql)
-        sql, _, source = lookup.build("credit_exposures", "rating_grade")   # no dictionary view: the dataset itself,
+        import dataclasses
+        from unittest import mock
+        from agent import connectors
+        real = connectors.datasets()
+        plain = {**real, "credit_exposures": dataclasses.replace(real["credit_exposures"], dictionary="")}
+        with mock.patch.object(connectors, "datasets", return_value=plain):   # a dataset with no dictionary view:
+            sql, _, source = lookup.build("credit_exposures", "rating_grade")   # the dataset itself,
         self.assertEqual(source, "credit_exposures")
         self.assertIn("partition_key = 'FY2025'", sql)                    # within its default filters
         self.assertNotIn("LIKE", sql)                                    # matching happens in Python
@@ -757,6 +763,9 @@ class Lookup(ScriptTestCase):
         calls, real = [], runner.send
         runner.send = lambda sql, path: (calls.append(sql), real(sql, path))[1]
         try:
+            api.lookup("usage_limits", "division", ["Markets"])          # the profile cached the dictionary:
+            self.assertEqual(len(calls), 0)                               # no query at all
+            (api.state_dir() / "profiles" / "usage_limits__dictionary.csv").unlink()   # without it: one query
             api.lookup("usage_limits", "division", ["Markets"])
             api.lookup("usage_limits", "division", ["Treasury"])          # another word, same column: no query
             self.assertEqual(len(calls), 1)
@@ -845,6 +854,11 @@ class Brief(ScriptTestCase):
         self.assertIn("RULES FOR THE SCRIPT", printed.getvalue())       # the stage's rules arrive with it
 
 
+def connectors_datasets():
+    from agent import connectors
+    return connectors.datasets()
+
+
 class Session(ScriptTestCase):
     """`kit start`: a fixed first command, only what the request needs (three layers), and a session the kit keeps,
     so analyses never inherit each other's names and each output says where the analysis stands."""
@@ -860,11 +874,21 @@ class Session(ScriptTestCase):
         self.assertIn("Suggested skill usage_comparison:", said)
         self.assertNotIn("Skill limit_status:", said)                   # other skills: one line each
         self.assertIn("- Markets → division = Global Markets", said)
-        self.assertIn("- RWA → RWA (exact, usage_limits)", said)        # the skill's dataset ranks first
+        self.assertIn("- RWA → RWA (exact, usage_limits.resource)", said)   # the cached dictionary, not a block
         self.assertIn("[Workflow 2/5 · Agree the request]", said)
         self.assertIn("1. Agree the request as stated and write the script", said)
         self.assertLess(len(said) // 4, 3000)                          # about 2,400 tokens; brief was 6,000
         self.assertLess(len(said), len(api.brief(self.REQUEST)) // 2)
+
+    def test_a_breakdown_the_request_names_brings_in_the_dataset_that_has_it(self):
+        """No value names the detail dataset, but its own column word does: without it the agent never finds the
+        data for "top counterparties" and asks the analyst for a mapping instead."""
+        said = api.start("Top 5 counterparties behind Term Loans in Tokyo at the latest date")
+        detail = [n for n, d in connectors_datasets().items() if any("counterparty_name" in lv for lv in d.dimensions)]
+        self.assertTrue(detail)
+        self.assertIn(f"## {detail[0]} (connector", said)
+        other = said[said.index("Other datasets"):]
+        self.assertRegex(other, r"\n- \w+: \S")                          # each with its one-line description
 
     def test_the_same_request_again_continues_with_names_only(self):
         first = api.start(self.REQUEST)
@@ -873,7 +897,7 @@ class Session(ScriptTestCase):
         self.assertIn("continues: same request", again)
         self.assertNotIn("## usage_limits (connector", again)           # the docs are in the first output
         self.assertIn("### Lookup usage_limits.business_line", again)
-        self.assertLess(len(again) // 4, 800)
+        self.assertLess(len(again) // 4, 900)
 
     def test_the_same_request_in_a_new_conversation_starts_fresh(self):
         first = api.start(self.REQUEST)
@@ -963,11 +987,30 @@ class Profile(ScriptTestCase):
 
     def test_no_view_means_no_scan_unless_allowed(self):
         from kit import profile
-        self.assertEqual(profile.build("credit_exposures"), {})          # names no view: nothing is read
+        views = profile.build("credit_exposures")                        # a dictionary view, no dates view:
+        self.assertIn("FROM credit_exposures_dims", views["levels"])
+        self.assertNotIn("dates", views)                                  # the dates are not read from the facts
         self.assertIn("--scan", api.profile("credit_exposures"))
         scanned = profile.build("credit_exposures", scan=True)
         self.assertIn("FROM credit_exposures WHERE partition_key = 'FY2025'", scanned["dates"])   # within its partition
         self.assertIn("by scanning credit_exposures", api.profile("credit_exposures", scan=True))
+
+    def test_small_dictionaries_are_cached_and_answer_names_without_a_query(self):
+        from kit import profile
+        calls, real = [], runner.send
+        q = "Compare the FX book RWA with VaR of the FX desks"
+        said = api.start(q, profile=True)                                   # one approval: profiles and dictionaries
+        self.assertIsNotNone(profile.dictionary(api.state_dir(), "desk_risk"))
+        self.assertIn("FX (usage_limits.business_line, a block of 2 product)", said)   # the same word,
+        self.assertIn("FX (desk_risk.risk_class, a block of 8 desk_code)", said)        # two dictionaries: ask
+        self.assertIn("no lookup is needed", said)
+        runner.send = lambda sql, path: (calls.append(sql), real(sql, path))[1]
+        try:
+            api.lookup("desk_risk", "risk_class", ["FX"])                  # answered from the cache
+            api.start(q, lookups=["usage_limits.product=loans"])
+        finally:
+            runner.send = real
+        self.assertEqual(calls, [])                                         # not one query sent
 
     def test_a_max_date_subquery_is_refused_where_the_profile_has_the_date(self):
         from kit import settle
@@ -1060,6 +1103,50 @@ class RunDeviations(ScriptTestCase):
         too_big = body.replace('(synthetic data)."""', '(synthetic data).\nLarge extract: up to 2,000,000 rows (all of it)\n"""', 1)
         self.assertIn("ceiling of 1,000,000", api.check(str(self.script(too_big)))["report"])
         self.assertEqual(settle.extract_limit("x = 1")[0], settle.MAX_ROWS)
+
+    def test_a_declared_extract_asks_for_about_what_it_needs(self):
+        from kit import settle
+        self.assertIn("declare `Large extract: up to 65,000 rows (detail)`",
+                      " ".join(settle.extract_fit(600_000, "detail", [64_106])))
+        self.assertEqual(settle.extract_fit(100_000, "detail", [64_106]), [])            # within twice: fine
+        self.assertIn("remove the `Large extract:` line", " ".join(settle.extract_fit(70_000, "detail", [9_900])))
+
+    def test_every_answered_run_writes_an_excel_workbook(self):
+        import openpyxl
+        path = self.script(GOOD)
+        out = api.run(str(path), api.check(str(path))["code"])
+        book = path.parent / "answer.xlsx"
+        self.assertTrue(book.is_file())
+        self.assertIn("answer.xlsx`, one sheet each", out["report"])                     # the answer message says so
+        wb = openpyxl.load_workbook(book)
+        self.assertEqual(wb.sheetnames, ["About", "Change by division"])
+        self.assertEqual(wb["About"]["A1"].value, "Answer")
+        self.assertIsInstance(wb["Change by division"]["B2"].value, (int, float))        # numbers stay numbers
+        self.assertIn('href="answer.xlsx"', (path.parent / "answer.html").read_text())
+        broken = self.script(GOOD.replace("compare.columns", "compare.nope"))            # a failed run leaves none
+        self.assertFalse((broken.parent / "answer.xlsx").exists())
+
+    def test_a_profile_from_an_older_kit_is_read_again(self):
+        import json as _json
+        from kit import profile
+        path = api.state_dir() / "profiles" / "usage_limits.json"
+        prof = _json.loads(path.read_text())
+        prof.pop("v")
+        path.write_text(_json.dumps(prof))
+        self.assertIsNone(profile.cached(api.state_dir(), "usage_limits"))              # stale: may lack a count
+
+    def test_a_blurry_request_gets_its_real_names_and_no_noise(self):
+        from kit import brief
+        words = brief.request_names("How are the markets books doing lately in Asia vs last quarter? flash is fine. "
+                                    "Also look at loans, the FX stuff and Zorbex, for Excel", None)
+        self.assertEqual(sorted(words), sorted(["Asia", "FX", "Zorbex", "Markets", "flash", "loans"]))
+        self.assertEqual(brief.request_names("RWA of Markets by business line", None), ["RWA", "Markets"])
+        said = api.start("How are the markets books doing lately in Asia vs last quarter? flash is fine. Also look "
+                         "at loans, the FX stuff and Zorbex")              # a skill names usage_limits
+        self.assertIn("- loans → ? ASK: Term Loans (usage_limits.product); SME Loans (usage_limits.product)", said)
+        self.assertIn("- FX → ? BLOCK: business_line = 'FX' holds 2 product values", said)   # whole block or some?
+        self.assertIn("no lookup is needed", said)                     # the cached dictionary answered
+        self.assertNotIn("(desk_risk)", said.split("Names in the request:")[1].split("###")[0])   # this request's data
 
     def test_follow_up_cells_come_after_the_skills_steps(self):
         text = "# %% Setup\nfrom kit.script import run_sql\n" + "".join(

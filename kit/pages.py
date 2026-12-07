@@ -84,7 +84,9 @@ def answer_page(record: dict, run_dir: Path, text: str, script: str) -> tuple[st
     body = [_card("Answer", f'<div class="answer">{escape(answer["text"])}</div>'),
             _card("About this run", facts([("Request", request or "(not recorded)"),
                                            ("Script", f"{script}, run {record['run']}"),
-                                           ("Run at", record["started"].replace("T", " ")), ("Read", read)]))]
+                                           ("Run at", record["started"].replace("T", " ")), ("Read", read)])
+                           + ('<p class="muted">Excel: <a href="answer.xlsx">answer.xlsx</a> (every table, one '
+                              'sheet each, and an About sheet)</p>' if (run_dir / "answer.xlsx").is_file() else ""))]
     drawn, problems = chart_cards(answer, run_dir, ids)
     body += drawn
     for name, path in answer["tables"].items():
