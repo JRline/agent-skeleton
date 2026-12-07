@@ -83,7 +83,8 @@ USAGE_RWA = f"scenario = 'USED' AND resource = 'RWA' AND {STD}"
 class SQLiteLake(TempDirs):
     def test_views_describe_and_query(self):
         lake = datalake.get_lake(None, "sample_lake")
-        self.assertEqual(lake.list_datasets(), ["credit_exposures", "usage_limits"])
+        self.assertEqual(lake.list_datasets(), ["credit_exposures", "usage_limits", "usage_limits_dates",
+                                               "usage_limits_dims"])
         cols = lake.describe("usage_limits")
         self.assertIn("component", cols)
         self.assertIn("amount", cols)

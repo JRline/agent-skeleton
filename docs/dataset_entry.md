@@ -13,6 +13,15 @@ with the data owner.
 
 ## The format
 
+**Small views keep the lake's load low.** On a large dataset, learning its shape from the dataset itself
+(`COUNT(DISTINCT ...)`, `MIN`/`MAX` of the date, `SELECT DISTINCT` of names) scans a whole partition. Name the
+server's small views instead: `dictionary` (one row per hierarchy path in use: `kit lookup` and `kit profile`
+read names and level counts there) and `dates` (one row per split and date loaded: `kit profile` reads the first
+and latest dates there, and `kit check` then refuses MIN/MAX of the date column in scripts). Without them, the
+profile reads nothing unless the analyst allows `kit profile <dataset> --scan`: one aggregate pass within the
+default filters, kept a day. Judge it per dataset: a scan once a day beats a script sending MAX(date) on every
+run, but a view beats both.
+
 Keep the front matter keys and the headings in this order. `description` is what `kit describe` lists: one line.
 Copy `extensions/connectors/_template/datasets/_template.md`.
 
@@ -24,7 +33,9 @@ partition_column: <partition column, if the dataset is partitioned>
 required_filters: `<column>`, `<column>` or `<column>`, `<column>` (or GROUP BY), ...
 default_filters: <column> = '<value>' AND <column> = '<value>' ...
 dimensions: <top level> > <level> > <leaf name> > <leaf key>; <other hierarchy> > ...; <single dimension>
+date_column: <the as-of date column>
 dictionary: <a small dimension view holding the same columns, if the server has one>
+dates: <a small view of the dates loaded> by <column>, <column>   # e.g. by resource, version
 ---
 ### Grain and keys
 - Partitioned by <what> in `<partition column>`. Always filter on it.
@@ -33,7 +44,8 @@ dictionary: <a small dimension view holding the same columns, if the server has 
 ### Filters needed for correct numbers (each one double counts if left out)
 - `<column>`: its values and meaning. Why leaving it out double counts. Which value is the default.
 ### Time and the latest date
-- The date column, its calendar (business days?), and how to find the latest date (the exact query).
+- The date column, its calendar (business days?), and where the latest date comes from (`kit profile` reads it
+  from the `dates` view; never MIN/MAX over the dataset itself).
 - Month and quarter ends: which day is used.
 - Whether amounts are balances (never add across dates) or flows.
 ### Hierarchies (first level = top)

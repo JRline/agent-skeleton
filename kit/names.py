@@ -126,6 +126,9 @@ def find(terms: list[str], workspace: Path | None = None) -> list[dict]:
                 hits.append({"how": how, "name": name.text, "where": name.where, "context": name.context})
         hits.sort(key=lambda h: (HOW.index(h["how"]), len(h["name"].split())))    # then the shortest names
         sure = [h for h in hits if h["how"] in SURE]
+        glossed = [h for h in hits if h["how"] == "glossary"]       # a curated meaning settles the word, even when
+        if glossed and len({norm(h["name"]) for h in glossed}) == 1:    # the documentation also uses it ("CLOSED")
+            sure = glossed
         best = sure or hits
         if sure and len({norm(h["name"]) for h in sure}) == 1:
             verdict = "USE"
@@ -167,17 +170,27 @@ def report(results: list[dict], table) -> str:
             lines.append(f"\nProbably {r['hits'][0]['name']!r} ({r['hits'][0]['how']} match): confirm with the "
                          "analyst before using it (\"By X, do you mean ...?\").")
         elif r["verdict"] == "ASK":
-            lines.append("\nNot sure: ask the analyst which one they mean, with these as numbered choices (and "
-                         "\"something else\"). Do not pick one yourself. If they mean a member of a dimension, "
-                         "check it in the data with `kit.py lookup <dataset> <column> <word>`.")
+            lines.append("\nNot sure: the analyst chooses (these as numbered choices, and \"something else\"). Do "
+                         "not pick one yourself.")
         else:
-            lines.append("\nNot in the documentation or the glossaries. Tell the analyst this name is not in the "
-                         "data as documented and ask what it means" +
+            lines.append("\nNot in the documentation or the glossaries" +
                          (f"; closest names: {', '.join(r['nearest'])}." if r["nearest"] else ".") +
-                         " Never put it in a filter as it is. If it is probably a member of a dimension the "
-                         "documentation does not list in full (a product, a book, a desk), look it up in the data: "
-                         "`kit.py lookup <dataset> <column> <word>` (the dimensions are in `kit.py describe "
-                         "<dataset>`; the analyst approves the lookup).")
+                         " Never put it in a filter as it is.")
+    still_open = [r["term"] for r in results if r["verdict"] != "USE"]
+    if still_open:
+        lines.append(f"\nOPEN NAMES: {', '.join(still_open)}. {SETTLE_ORDER}")
     lines.append("\nWhen the analyst confirms what a name means, offer to remember it: one line in glossary.md in "
                  "the workspace, `- <their word>: <column> = <value>` (or the dataset or measure it means).")
     return "\n".join(lines).strip()
+
+
+# The one order for settling a name, printed wherever a name is still open. Without it a model that meets an
+# unknown name searches the workspace's files (old runs, inputs, notes), where any match is a guess, not the data.
+SETTLE_ORDER = (
+    "Settle them in this order, and only here: 1. the data dictionary: for every one that may be a member of a "
+    "dimension (a product, book, desk, region), one lookup with all of them (`kit.py start \"<the same request>\" --lookup "
+    "<dataset>.<column>=<word>,<word> ...`; the dimensions are in the datasets' documentation), with "
+    "`Check in this lookup:` before it, for the analyst to approve; 2. then ask the analyst everything still open, "
+    "in one message, with the candidates as numbered choices. Do not search, list or open files in this folder to "
+    "find a name (old runs, input files, scripts, notes): they are not the data dictionary, and a word found there "
+    "is not a value in the data.")

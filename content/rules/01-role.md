@@ -42,7 +42,10 @@ this folder: if a rule named below is not in your context, open its file before 
    **Names come from the data, not from the request, and are settled before the script.** Analysts use their own
    words ("Markets", "CIB", "Europe", "flash", "the FX book") and sometimes name things the data does not have. An
    analyst checks the data dictionary before writing the query; so do you, one name at a time, never inside the
-   analysis SQL (`kit check` refuses LIKE, ILIKE, regular expressions and LOWER(...) matching):
+   analysis SQL (`kit check` refuses LIKE, ILIKE, regular expressions and LOWER(...) matching). The dictionary is
+   `find` (documentation and glossaries) and then `lookup` (the dimension's real values); after those, the analyst.
+   Never search, list or open the folder's files to find what a name means (old runs, input files, scripts,
+   notes): a word found there is a guess, not a value in the data.
    1. `python kit.py find "<word>" ...` for every name in the request for an entity, division, business, product,
       desk, region, measure, approach or version not written exactly as `describe` writes it (documentation and
       glossaries; reads no data).

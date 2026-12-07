@@ -10,6 +10,103 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+## 2026-12-07 · Kit: fixed start and session, data profiles, more charts, approved large extracts
+
+- **Large extracts the analyst approves; truer size estimates.** A script may declare `Large extract: up to N rows
+  (<the analyst's reason>)` in its docstring (at most 1,000,000): `check` then allows queries up to N instead of
+  50,000, the plan page opens with a Large extract notice and lists it first in its checklist, and the check message
+  names it, so the analyst approves the size with `run <code>`. The refusal says how, after asking the analyst;
+  the card says the same. The profile also counts the dimension view's rows (every combination of the hierarchies
+  in use), which caps a query grouped by several hierarchies: product x location x component for a quarter is
+  about 16,000 (actual 9,900), not 140,000.
+
+- **Consistent runs and large extracts.** Two Cline runs of one multi-chart question agreed on every shared figure
+  but differed in three places, each a kit gap, now closed: a pie with no `"y"` draws the table's first number
+  column (it used to fail, and the agent then picked a percentage column); an answer field with no format reads as
+  an analyst writes it (245,463, not 245463.0); the script rules say the answer states the headline figures, and
+  the card's proposal names each requested view's breakdown and chart. Large extracts: a request's first word that
+  matches nothing is a verb, not a name ("Extract ..." used to block the check); a date range (>=, <=, BETWEEN) is
+  sized from the profile's dates (a quarter: 61 dates, not 244); a table longer than the page shows links its full
+  CSV. Dry run: 11,568 rows extracted in 0.4 s, page 35 KB; 140,000- and 562,000-row pulls refused with how to
+  narrow them.
+
+- **Charts: a hover tip on every kind, and clicking a key highlights.** Bars, stacked bars and pie slices show the
+  same styled tip as the line crosshair, at once, and the one under the mouse stays bright while the rest dim (the
+  marks' SVG titles become the tip, so the slow browser tip does not show as well; without the script the titles
+  still work). Clicking a legend key highlights its series or slice and dims the rest (the line thickens, the
+  crosshair puts it in bold); clicking it again shows all. It used to hide the series.
+
+- **More chart kinds, interactive charts, each table once, Claude's look.** `kit/charts.py`: `pie` (shares of one
+  positive total, at most 8 slices) and `"stacked": true` for bar and barh; clicking a legend key hides or shows its
+  series; a line chart's crosshair shows every series' value at the date under the mouse (the values sit once in
+  the chart's `data-line` attribute, read by the page's own script; no library). Lines draw a dot per point only up
+  to 60 dates, so a long series stays small (11 lines x 241 dates: about 100 KB instead of 562 KB) and the line
+  limit rises from 1,000 to 5,000 dates. A chart card no longer folds a second copy of its table: it names the
+  table shown below. `kit/templates/page.html`: Claude's default look (ivory page, clay accent, quiet borders,
+  system serif headings), light and dark; charts use a warm 12-colour palette, clay first. `names.find`: a single
+  glossary meaning settles a word the documentation also uses ("CLOSED"). Limits: line 5,000 dates, bars 60, pie
+  8 slices, 12 series per chart; each page table shows 200 rows (the full table is its CSV).
+
+- **The agent learns how to chart when it needs to.** A Cline run asked for "a line chart" answered with the table
+  only: the chart instruction (`page.json`) lived in rule 04, which the short card no longer loads, so the agent
+  never wrote one, then tried to draw the chart itself from the result files (blocked). Now `new` prints the chart
+  rule, the run report and `kit page` say how to add a chart whenever a page has tables but none (naming the
+  table), and the card says a chart comes from `page.json`, never from the agent.
+
+- **Long time series chart cleanly; skills are suggested, not imposed.** Line charts no longer pad the axis below
+  zero when every value is 0 or more, ticks may step by 2.5 (a 98K top shows 125K, not 150K), and twelve distinct
+  colours replace eight: a chart of more than 12 series is refused with how to fix it, instead of two series
+  sharing a colour (`kit/charts.py`). Skill matching ignores filler words ("a", "each", "over" picked the breach
+  skill for a daily time series), and `start` suggests a skill: `new` uses one only when `--skill` names it, so a
+  question no skill fits gets its own steps. Dry run: a full year of daily RWA by business line (241 dates x 11
+  series, 2,651 rows) checks, runs and charts in under a second on the sample lake.
+
+- **What two Cline runs of one question tripped on, now caught early; pages open inside VS Code.** `check` refuses
+  `source=` naming a dataset instead of its connector (it used to fail only at run time, costing a second
+  approval). A follow-up's Step cells may come after the skill's steps (the layout check used to demand exactly one
+  cell per skill step, which pushed a drill-down into the agreed steps). The script rules say where imports go,
+  and the card spells out how a follow-up extends the script (no need to open rule 05). The plan and answer
+  messages say how to open the page in VS Code's integrated browser (Explorer > Open in Integrated Browser: a
+  local file, no server, reloaded when rewritten), with the system browser as before for editors without it.
+
+- **The data's shape is measured, not guessed, and without scanning the facts.** New `kit profile <dataset>`
+  (`kit/profile.py`; also `start ... --profile`): members per hierarchy level and the dates loaded per split, from
+  the small views a dataset names: `dictionary:` (dimension view) and the new `dates: <view> by <cols>` key, with
+  `date_column:`. Without a view nothing is read unless the analyst allows `--scan` (one aggregate pass within the
+  default filters). Kept a day. The size check uses a lookup, else the profile (an upper bound under a filtered
+  ancestor), else says "profile first"; the old guesses (20 per level, 260 dates) are gone. It also counts a
+  filter's own values only (a date subquery is one date, not its literals). `check` refuses MIN/MAX of a date
+  column a dates view covers (it scans the table). `start` shows a profile once read; a plain `start` always opens
+  a new session (the same request in a new task used to continue the old one). The sample lake gains
+  `usage_limits_dims` and `usage_limits_dates` (generated by `sample.py`), so lookups no longer scan
+  `usage_limits`. What this changes for you: regenerate the sample data (`python
+  extensions/connectors/sample_lake/sample.py`); in production, name each large dataset's dimension and dates
+  views in its file (`docs/dataset_entry.md`); scripts write dates as literals from the profile.
+
+- **A fixed start, a kit-kept session and concise context, the same for every host.** The card's first rule makes
+  the new `kit start` (`kit/start.py`) the first command of every analysis, one analysis per conversation (no host
+  feature needed: some Cline versions have no workflows). `start` opens a session (`kit/session.py`,
+  `.kit/session.json`) and prints only the request's slice of each layer: meaning in the data (the skill's dataset
+  in full, one line per name), the matching skill, and the next command. About 2,400 tokens instead of `brief`'s
+  6,000; again with the same request, names and lookups only. `new`, `check`, `run` and `lookup` move the session
+  and end with its card (stage mark, request, skill, meaning, run state, NEXT options). A new session drops the last
+  request's open names, which used to reach the next script and block its check. `kit new` from the command line
+  needs a session. Every host now gets the same layout: the card (`content/card.md`, about 1,000 tokens, loaded
+  every turn: `.clinerules/00-kit.md` for Cline, imported by `CLAUDE.md` for Claude Code), the full rules in
+  `kit-rules/` for reference, `AGENTS.md`; `new` prints the script rules. Cline no longer gets workflows (the
+  skill comes from `start`); `content/host_rules/` is gone. Self-setup: `kit install --host cline` writes a global
+  Cline rule; in a folder with no `kit.py` its command (`kit_here.py`) sets the folder up and starts. What this
+  changes for you: run `kit init` again (it removes the old `.clinerules/0*.md` files and workflows); start each
+  new question in a new conversation; optionally run `python -B -m kit install --host cline` once.
+
+- **Open names go to the data dictionary, then the analyst, never the folder's files.** An agent with an open name
+  searched the workspace's files instead of running a lookup or asking. `find` and `brief` now end with an
+  `OPEN NAMES` line giving one order: one lookup for every dimension member (approved), then one message to the
+  analyst; no file search (`kit/names.py` `SETTLE_ORDER`). The lookup's "not there" verdict, rule 01 stage 2 and the
+  Cline rule say the same. What this changes for you: re-run `kit init` so the workspace gets the new rules.
+
+## 2026-12-04 · Kit: settle names before querying, step by step, plan and chart pages (0e939a8)
+
 - **A failed later query reads clearly.** The run report says `failed` when the lake rejected a query and keeps
   `refused` for one the kit stopped before sending; shows the failed query's SQL as the script built it (the
   values filled in from earlier results); lists the cells after the failure as `not run`; and ends with what to

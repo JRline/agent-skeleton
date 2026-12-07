@@ -11,6 +11,20 @@ from . import api, broker, hosts
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="kit", description="Analysis scripts: start, check and run them.")
     verbs = parser.add_subparsers(dest="verb", required=True)
+    p = verbs.add_parser("start", help="the first command of every analysis: a session and what the request needs")
+    p.add_argument("request", help="the analyst's request, as they wrote it")
+    p.add_argument("--names", nargs="*", default=[], help="names in the request to check (capitalised words and "
+                   "glossary words are found anyway)")
+    p.add_argument("--lookup", nargs="*", default=[], metavar="DATASET.COLUMN[@LEVEL=VALUE][=WORD,WORD]",
+                   help="dimension values to read from the data (names only)")
+    p.add_argument("--skill", help="the skill to use, when the analyst picked one")
+    p.add_argument("--profile", action="store_true", help="also read the datasets' shape from their small views "
+                   "(levels and dates loaded; reads data, kept a day)")
+    p = verbs.add_parser("profile", help="a dataset's levels and dates loaded, from its small views (reads data)")
+    p.add_argument("dataset")
+    p.add_argument("--refresh", action="store_true", help="read again instead of the copy kept for a day")
+    p.add_argument("--scan", action="store_true", help="where the dataset names no small view, read the dataset "
+                   "itself once within its default filters (one aggregate pass; the analyst agrees first)")
     p = verbs.add_parser("new", help="start an analysis script")
     p.add_argument("title")
     p.add_argument("--skill", help="skill whose steps become the script's cells")
@@ -44,16 +58,27 @@ def main(argv: list[str] | None = None) -> int:
     verbs.add_parser("skills", help="list the skills a script can start from")
     verbs.add_parser("broker", help="(the analyst, in their own terminal) sign in and serve kit run's queries")
     verbs.add_parser("signin-test", help="(the analyst, in their own terminal) find the login form the driver accepts")
+    p = verbs.add_parser("install", help="write the host's global rule: any folder the agent opens sets itself up "
+                         "on its first question")
+    p.add_argument("--host", required=True, choices=hosts.HOSTS)
+    p.add_argument("--to", help="the host's global rules folder (default for Cline: Documents/Cline/Rules)")
     p = verbs.add_parser("init", help="make (or refresh) an analyst's workspace for a coding agent")
     p.add_argument("--host", required=True, choices=hosts.HOSTS)
     p.add_argument("folder")
     args = parser.parse_args(argv)
     try:
+        if args.verb == "start":
+            print(api.start(args.request, args.names, args.lookup, args.skill, args.profile))
+            return 0
+        if args.verb == "profile":
+            print(api.profile(args.dataset, args.refresh, args.scan) + api.card([]))
+            return 0
         if args.verb == "new":
-            out = api.new(args.title, args.skill, args.request)
+            out = api.new(args.title, args.skill, args.request, need_session=True)
             script = _short(out["script"])
             print(f"Created {script}\nFill in its cells, then: {api.COMMAND} check {script}\n\n"
-                  f"Its text (no need to open it before editing):\n\n{Path(out['script']).read_text()}")
+                  f"{SCRIPT_RULES}\n\nIts text (no need to open it before editing):\n\n"
+                  f"{Path(out['script']).read_text()}" + api.card([]))
             return 0
         if args.verb in ("describe", "skills", "status"):
             print(api.describe(args.dataset) if args.verb == "describe" else
@@ -66,6 +91,10 @@ def main(argv: list[str] | None = None) -> int:
             from agent import connectors, datalake
             broker.signin_test(datalake.needs_login() or list(connectors.enabled()))
             return 0
+        if args.verb == "install":
+            path = hosts.install(args.host, args.to)
+            print(f"Wrote {path}. Open any folder, start a new conversation and ask a question about data.")
+            return 0
         if args.verb == "init":
             written = hosts.init(args.host, args.folder)
             print(f"Workspace ready for {args.host}: {args.folder}\n" + "\n".join(f"  {w}" for w in written))
@@ -74,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
             print(api.brief(args.request, args.names, args.lookup))
             return 0
         if args.verb == "lookup":
-            print(api.lookup(args.dataset, args.column, args.terms, args.refresh, args.under))
+            print(api.lookup(args.dataset, args.column, args.terms, args.refresh, args.under) + api.card([]))
             return 0
         if args.verb == "find":
             print(api.find(args.terms))
@@ -84,14 +113,45 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.verb == "check":
             out = api.check(args.script)
-            print(out["report"])
+            print(out["report"] + api.card([]))
             return 0 if out["ok"] else 1
         out = api.run(args.script, args.plan, args.fresh)
-        print(out["report"])
+        print(out["report"] + api.card(AFTER_ANSWER if out["status"] == "answered" else []))
         return 0 if out["status"] in ("ran", "answered") else 1
     except (ValueError, FileNotFoundError) as e:
         print(f"kit {args.verb}: {e}", file=sys.stderr)
         return 2
+
+
+# The stage rules arrive with the command that starts the stage, not all at once at the beginning: the agent reads
+# them right before it needs them (docs/agent_kit.md §5).
+SCRIPT_RULES = """RULES FOR THE SCRIPT (in full: rule 03-script):
+- Edit the cells in place in ONE edit; keep the docstring, `# %% Setup` and the cell titles as written.
+- Data only through run_sql("SELECT ...", source="<connector>") and read_input("<file>"); source is the connector
+  `start` shows beside the dataset, never the dataset. pandas and numpy only, imported in the first Step cell that
+  uses them (never in Setup); no files, no other imports, no network.
+- Filter on the exact names in the docstring's Names lines; never LIKE, ILIKE, regular expressions or LOWER(...).
+- Query at the level the question needs: GROUP BY that level, every required filter, only the dates needed. Over
+  50,000 rows only for a large extract the analyst asked for and confirmed: the docstring line
+  `Large extract: up to N rows (<their reason>)` (at most 1,000,000), shown on the plan for their approval.
+- Every SELECT, subqueries too, filters the dataset's required columns (`start` listed them: e.g. partition_key).
+- Dates: write the profile's dates as literals (as_of_date IN ('2025-12-30', '2026-03-26')); never MIN/MAX of the
+  date column, which scans the whole table.
+- The Answer cell holds only answer("text with {variable} fields", tables={"Title": a_dataframe}): a plain
+  string (never an f-string), each table a DataFrame computed in a Step cell.
+- Every number in the answer comes from a result: no arithmetic of your own. The answer text states the headline
+  figures (totals, changes, the largest items) as {variable} fields; the charts and tables add detail to it.
+- A chart is not code: write page.json beside the script ({"charts": [{"table": "<answer table title>", "kind":
+  "line|bar|barh|pie", "x": "<column>"}]}; "stacked": true on bar/barh); the run draws it on answer.html. Pick
+  the kind the analysis needs (or the analyst asks for): line for dates, bar/barh for categories, pie for shares of
+  one total (at most 8 slices). Never draw one yourself.
+- Then check once; fix every problem it lists in one edit and check again."""
+
+AFTER_ANSWER = ["<a drill-down into the biggest item the answer names> (recommended)",
+                "The same analysis for other dates or another slice",
+                "How a number was made (its step and query)",
+                "A new question (a new task: this one holds this analysis)",
+                "Done"]
 
 
 def _short(path: str) -> str:

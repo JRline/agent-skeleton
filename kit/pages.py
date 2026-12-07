@@ -1,6 +1,6 @@
 """plan.html and answer.html: what the analyst reads, as pages for a browser.
 
-Every page is the one predefined template, `kit/templates/page.html` (Material Design look; self-contained: no
+Every page is the one predefined template, `kit/templates/page.html` (Claude's default look; self-contained: no
 external fonts, scripts or styles, so it opens offline and can be mailed). This module only fills its `{{title}}`,
 `{{mark}}` and `{{body}}` with the template's components: cards, data tables, chips and expansion panels
 (<details>). Each major step is a card; its queries (SQL, filters, rows) and code fold open with a click. Every
@@ -28,14 +28,16 @@ COPY_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4a2 2 0
 # ---------------------------------------------------------------- the two pages
 
 def plan_page(text: str, steps: list[dict], code: str, script: str, checklist: list[str], mark: str,
-              reused: dict[str, int] | None = None) -> str:
-    """What a run would do, step by step, for the analyst to approve with `run <code>`."""
+              reused: dict[str, int] | None = None, notice: str = "") -> str:
+    """What a run would do, step by step, for the analyst to approve with `run <code>`. `notice`: what the analyst
+    must see first (a large extract), above everything else."""
     ids = itertools.count(1)
     title, request = header(text)
     cells = _step_cells(text)
     queries = [s for s in steps if s["op"] == "run_sql"]
     number = {id(s): n for n, s in enumerate(queries, 1)}
-    body = [_card("Nothing has read any data yet", facts([("Request", request or "(not recorded)"),
+    body = [_card("Large extract", f'<p class="bad">{escape(notice)}</p>')] if notice else []
+    body += [_card("Nothing has read any data yet", facts([("Request", request or "(not recorded)"),
                                                           ("Script", script),
                                                           ("Checked", f"{datetime.now():%Y-%m-%d %H:%M}")]))]
     words = settle.parse(text)
@@ -62,7 +64,7 @@ def plan_page(text: str, steps: list[dict], code: str, script: str, checklist: l
     if not cells:
         body.append(_card("Steps", "<p>(no steps)</p>"))
     body.append(_card("Before you approve, check", '<ul class="checks">' + "".join(
-        f"<li>{escape(c.lstrip('- '))}</li>" for c in checklist) + "</ul>"))
+        "<li>" + re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escape(c.lstrip("- "))) + "</li>" for c in checklist) + "</ul>"))
     body.append(_card("Your reply", f'<p>Reply in the chat: <span class="code">run {escape(code)}</span></p>'
                       '<p class="muted">Or tell the agent what to change. This page is rewritten at every check; a '
                       "changed script gets a new plan code.</p>"))
@@ -200,8 +202,9 @@ def csv_card(name: str, full: Path, path: str, ids, limit: int = TABLE_ROWS) -> 
         df, rows = _read(full)
     except (OSError, ValueError) as e:
         return _card(name, f'<p class="bad">(table not readable: {escape(str(e))})</p>')
-    note = (f'<p class="muted">First {limit:,} of {len(df):,} rows; the full table is {escape(path)}.</p>'
-            if len(df) > limit else f'<p class="muted">File: {escape(path)}</p>')
+    link = f'<a href="{escape(path)}">{escape(path)}</a>'    # beside the page: opens the full CSV (Excel, editor)
+    note = (f'<p class="muted">First {limit:,} of {len(df):,} rows shown (Copy copies these); the full table is '
+            f'{link}.</p>' if len(df) > limit else f'<p class="muted">File: {link}</p>')
     return _card(name, data_table(rows[:limit], [str(c) for c in df.columns], next(ids)) + note)
 
 
@@ -218,14 +221,18 @@ def chart_cards(answer: dict, run_dir: Path, ids) -> tuple[list[str], list[str]]
     cards = []
     for i, spec in enumerate(specs, 1):
         try:
-            title, kind, labels, series = charts.prepare(spec, tables)
-            picture = charts.svg(kind, labels, series, title)
+            title, kind, labels, series, stacked = charts.prepare(spec, tables)
+            picture = charts.svg(kind, labels, series, title, stacked)
         except (charts.ChartError, ValueError) as e:
             problems.append(f"{charts.SPEC} chart {i}: {e}")
             continue
-        df, rows = _read(run_dir / answer["tables"][str(spec["table"])])
-        data = data_table(rows, [str(c) for c in df.columns], next(ids))
-        cards.append(_card(title, picture + _fold(f"Data: {spec['table']} ({len(rows):,} rows)", data)))
+        what = {"pie": "slice", "line": "the chart"}.get(kind, "bar")
+        hint = (f"Move the mouse over {what if kind == 'line' else 'a ' + what} for its value"
+                + (" (every series at that date)" if kind == "line" and len(series) > 1 else "") + ". "
+                + (f"Click a key to highlight its {'slice' if kind == 'pie' else 'series'}; click it again to show "
+                   "all. " if len(series) > 1 or kind == "pie" else ""))
+        cards.append(_card(title, picture + f'<p class="muted">{hint}Data: the table '
+                                            f'“{escape(str(spec["table"]))}” below.</p>'))
     return cards, problems
 
 

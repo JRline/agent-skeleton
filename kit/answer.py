@@ -44,6 +44,17 @@ def _one(field: str, value):
     return value
 
 
+def _readable(value):
+    """A number with no format spec, as an analyst reads it: 245,463 (not 245463.0), 1,043.57, 12."""
+    import numbers
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return value
+    v = float(value)
+    if v != v:                                            # NaN: say so rather than print "nan"
+        return "no value"
+    return f"{v:,.0f}" if v.is_integer() else f"{v:,.2f}"
+
+
 def fill(template: str, namespace: dict) -> tuple[str, list[dict]]:
     """The answer text, and one binding per field: {field, spec, value} (value as text, for the record)."""
     bindings, parts = [], []
@@ -58,7 +69,7 @@ def fill(template: str, namespace: dict) -> tuple[str, list[dict]]:
             raise AnswerError(f"{{{field}!{conversion}}}: conversions are not allowed; use a format spec instead.")
         try:
             value, _ = string.Formatter().get_field(field, (), namespace)
-            text = format(_one(field, value), spec)
+            text = format(_readable(_one(field, value)) if not spec else _one(field, value), spec)
         except (KeyError, AttributeError, IndexError) as e:
             raise AnswerError(f"{{{field}}} is not a variable of the script ({type(e).__name__}: {e}).") from None
         except (TypeError, ValueError) as e:

@@ -2,6 +2,7 @@
 name: credit_exposures
 description: Month-end credit risk RWA and EAD of DemoBank Group by credit portfolio, approach and internal rating grade, in JPY millions.
 partition_column: partition_key
+date_column: as_of_date
 required_filters: `partition_key`, `entity` (or GROUP BY).
 default_filters: partition_key = 'FY2025' AND entity = 'DemoBank Group'
 dimensions: portfolio_code; approach; rating_grade

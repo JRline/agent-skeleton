@@ -87,16 +87,25 @@ The workspace remembers that interpreter, so the agent can call plain `python` o
 
 `kit status` shows the Python the workspace uses, and adds a tip if that environment is inside the kit's folder.
 
+**Or let Cline set the folder up itself.** Run once, from the kit's folder with the environment active:
+
+    python -B -m kit install --host cline
+
+It writes a global Cline rule, `analysis-kit.md`, in Cline's global rules folder (`Documents/Cline/Rules`, or the
+folder given with `--to`). In any folder without `kit.py`, the analyst's first question then makes the agent set the
+folder up (what `kit init` writes) and start the analysis, in one approval. A global rule applies to every Cline
+task on the machine: use it where that Cline is for analysis. Later updates still need `kit init` on the folder.
+Claude Code has no such folder the kit writes to: run `kit init --host claude` per folder.
+
 For Cline, it writes:
 
 | File | What it is for |
 |---|---|
-| `kit.py` | The launcher the agent calls (`python kit.py status / skills / describe / new / run`). It points to the kit's folder and its interpreter: don't edit it, run `kit init` again instead. |
-| `.clinerules/01-role.md` … `06-next-steps.md` | The working rules: a standard procedure (check the setup, agree the request, script, answer, next steps); work only through `kit.py`; one script per analysis; no arithmetic by the model, numbers only from the answer; a rejection reason outranks the plan; every reply ends with numbered options. Cline loads every file in `.clinerules/` as workspace rules. |
-| `.clinerules/07-cline.md` | Cline only: fewer clicks. Your Cline asks you to approve every command and file read, so the agent starts each request with one `kit.py brief` (setup, skills, datasets and the meaning of your words in one command), puts every lookup of a name in the data into one more brief, writes the script in one edit and opens no file the commands already print. You still approve the script, any lookups and the run. |
+| `kit.py` | The launcher the agent calls (`python kit.py start / new / check / run`). It points to the kit's folder and its interpreter: don't edit it, run `kit init` again instead. |
+| `.clinerules/00-kit.md` | The working card, the only rule file Cline loads every turn (about 1,000 tokens): the fixed start (`kit.py start` first, one analysis per conversation), the five stages (setup, agree the request, script, answer, next steps), the session card and what the agent must never do. Each stage's details arrive in the output of the command that starts it. The same card serves every host. |
+| `kit-rules/01-role.md` … `06-next-steps.md` | The full working rules, for reference: the card sends the agent there only for a case it does not cover. Not loaded every turn. |
 | `glossary.md` | Your own words for things in the data (`- Markets: division = Global Markets`). The agent adds a line only after you confirm a meaning; `kit init` never overwrites it. |
-| `.clinerules/workflows/<skill>.md` | One workflow per skill (e.g. `usage_comparison.md`). Start one by typing `/usage_comparison.md` in Cline's chat. |
-| `AGENTS.md` | The index: every rule and skill file by its exact path, in order, and the commands. The rules tell the agent to open any rule it has not read, so nothing depends on Cline loading `.clinerules/` by itself. Rules refer to each other by path too. |
+| `AGENTS.md` | The index: the card, every rule file by its exact path, and the commands. Rules refer to each other by path too. |
 | `.clineignore` | Hides `runs/*/results/` (the query results) and `.kit/` (the broker's address and key) from Cline. The agent sees results only through the kit's report. |
 | `runs/` | One folder per analysis. |
 
@@ -113,8 +122,8 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 
 1. **Open the workspace folder itself** in VS Code (File > Open Folder…), not a parent folder. Cline reads
    `.clinerules/` and `.clineignore` from the workspace root.
-2. **Check the rules are on.** In Cline's rules popover (under the chat box), the six files in `.clinerules/` should
-   be listed and switched on. The workflows are listed there too.
+2. **Check the rule is on.** In Cline's rules popover (under the chat box), `00-kit.md` should be
+   listed and switched on.
 3. **Auto-approve.** The approvals follow the LangGraph agent's: you approve writing code and reading data, and
    you approve a run only after the kit has checked it and the agent has shown you its queries.
    - Keep **"Edit files"** set to ask: each script edit is shown to you as a diff.
@@ -122,12 +131,27 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
    - **"Execute safe commands"** may be on, if your Cline version has it: the rules tell the agent that only
      `kit.py status / skills / describe / check / new` are safe (they touch no data), so those run without asking.
      With it off, you approve those too; nothing else changes.
-   - Auto-approving reads of project files is acceptable: `.clineignore` hides the results and the broker files.
+   - Keep reads of project files set to ask if you can: the agent needs no file reads (the commands print
+     everything), so a read request shows it has gone off the procedure. `.clineignore` hides the results and the
+     broker files in any case.
+   - If your Cline asks for every action, nothing changes: the procedure is built for one command per stage
+     (about four or five approvals per analysis).
 4. **Terminal.** Cline runs `kit.py` in VS Code's terminal and reads its output. If Cline says it cannot read the
    output ("shell integration unavailable"), update VS Code and set the default terminal profile to bash, zsh or
    PowerShell.
 5. **Plan and Act.** Either mode works. Plan mode is useful when you want the agent to agree the steps with you
    before it creates the script.
+
+## Daily use
+
+- **A new question: a new Cline task.** Type the question; the agent's first command is `kit.py start`. Approve
+  it; the agent shows what your words mean in the data and asks about anything open.
+- After each step the agent offers the next options (the session card at the end of every kit output). Pick one.
+- You approve: any lookup of names in the data, the script edit, then `run <code>` after reading `plan.html`.
+- A follow-up on the same analysis (other dates, another breakdown, a drill-down) stays in the same task. A
+  different question goes to a new task: the conversation would otherwise carry the last analysis's names and
+  dates into it. The agent says so if you ask one in the old task.
+- Do not use Cline's `/newtask` for a new question: it copies the old conversation's context.
 
 ## 7. Sign in (only for sources that need a login)
 
@@ -149,9 +173,9 @@ The synthetic trial lake needs no login, so skip this step for a trial.
 
 ## 8. Run an analysis
 
-Ask in Cline's chat, e.g. "How did RWA by division change between 2025-09-30 and the latest date?". Or start a
-skill's workflow: type `/usage_comparison.md` followed by the question. Or just say "hello": the agent checks the
-setup and offers what you can do. The agent then:
+Start a new Cline task and ask, e.g. "How did RWA by division change between 2025-09-30 and the latest date?".
+The agent's first command is `kit.py start`: it picks the skill that fits and shows what your words mean in the
+data. The agent then:
 
 | Step | What the agent does | What you approve |
 |---|---|---|
@@ -160,7 +184,7 @@ setup and offers what you can do. The agent then:
 | 2 | `python kit.py new "<title>" --skill <skill> --request "..."`: creates `runs/<date>-<title>/analysis.py` with one cell per step | the command |
 | 3 | Fills the cells: `run_sql(...)` queries, pandas steps, and an `answer()` template whose numbers are script variables | the edit, shown as a diff |
 | 4 | `python kit.py check runs/<folder>/analysis.py`: checks the code and every query (one SELECT, documented datasets, required filters) without running anything. A problem goes back to the agent, which fixes the cell and checks again; you are not asked | nothing, if "Execute safe commands" is on |
-| 5 | Writes the plan to `runs/<folder>/plan.html` and sends you a short message with a link to it. Open it in your browser: each step with what it reads, and under it each query (click to unfold its SQL, its source and a table of its filters), any input file, a list of what to check, and a plan code. Reply `run <code>` to approve, or say what to change | **your reply: this is the approval of the queries** |
+| 5 | Writes the plan to `runs/<folder>/plan.html` and sends you a short message with a link to it. Open it in VS Code (right-click it in the Explorer > Open in Integrated Browser, if your VS Code has the integrated browser; it reloads when the page is rewritten) or in your browser: each step with what it reads, and under it each query (click to unfold its SQL, its source and a table of its filters), any input file, a list of what to check, and a plan code. Reply `run <code>` to approve, or say what to change | **your reply: this is the approval of the queries** |
 | 6 | `python kit.py run runs/<folder>/analysis.py --plan <code>`: runs the checked script in an isolated process and prints a report. The kit refuses a script that has not passed its check as it is now, or a code other than that check's | **the command: the approval to read data** |
 | 7 | On an error, fixes the cell named in the report, checks and runs again | each edit and run |
 | 8 | Writes `runs/<folder>/answer.html` (the answer, its result tables, each step as it ran with its queries folded, where each number comes from) and replies with the ANSWER message from the report, unchanged (the text and a pointer to the file), then numbered next steps (a drill-down, other dates, another breakdown, how a number was made, a new analysis) | — |
@@ -202,7 +226,7 @@ rewrites it; a failed run removes it, so it always matches the latest answer.
 | "ask the analyst to start the broker…", or a source shows NEEDS THE ANALYST in `kit.py status` | The source needs a login: start `python kit.py broker` in your own terminal (step 7). |
 | A source shows NEEDS THE KIT'S ADMINISTRATOR in `kit.py status` | The status line says what is missing (local data, the pyodbc package, a connector that could not be loaded): fix it in the kit's folder (steps 3 and 4). |
 | "source='X' is wrong…" | The agent used the dataset name as the source. The message names the right one, and the agent normally fixes it on the next run. |
-| The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly, `cat` on a data file) | Not normal: reject it with the reason "only through kit.py". Every query belongs in the script, where it is checked and shown to you first. Check that the workspace has the current rules (six files in `.clinerules/`; run `kit init` again if not). |
+| The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly, `cat` on a data file) | Not normal: reject it with the reason "only through kit.py". Every query belongs in the script, where it is checked and shown to you first. Check that the workspace has the current rules (`.clinerules/00-kit.md` and `kit-rules/`; run `kit init` again if not). |
 | "kit run: … has not passed `kit.py check` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the message pointing to the new `plan.html`, and waits for your `run <code>`. |
 | "kit run: … needs `--plan <code>`" | The agent tried to run without your reply to the plan. It should send you the plan message; ask it to if it doesn't. |
 | The answer has numbers that are not in the report's ANSWER | Ask the agent to reply with the ANSWER text only (rule `04-evidence.md`). |
@@ -212,8 +236,10 @@ rewrites it; a failed run removes it, so it always matches the latest answer.
 
     python -m kit init --host claude ~/analysis
 
-This writes the rules to `kit-rules/`, an `AGENTS.md` index of every rule and skill by path, a `CLAUDE.md` that imports
-both (`@AGENTS.md`, `@kit-rules/01-role.md`, …), `.claude/skills/<skill>/SKILL.md`, and `.claude/settings.json`.
+This writes the same card and rules as for Cline (`kit-rules/00-kit.md`, the full rules in `kit-rules/`), an
+`AGENTS.md` index, a `CLAUDE.md` that imports the index and the card (`@AGENTS.md`, `@kit-rules/00-kit.md`),
+`.claude/skills/<skill>/SKILL.md`, and `.claude/settings.json`. The analysis flow is the same: `kit.py start` first,
+the session card after every command, one analysis per conversation.
 The settings file allows `kit.py status / skills / describe / check / new` without asking (they touch no data),
 asks before `kit.py run` and every edit, and denies `python -c`, running scripts in `runs/` directly, `sqlite3`, reading
 `runs/*/results/` and `.kit/`, editing `kit.py`, the rules or the index, and starting the broker. Start `claude` in the folder and accept its

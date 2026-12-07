@@ -18,7 +18,8 @@ class MockLakeServer(TempDirs):
     def test_views_and_queries_go_through_the_server(self):
         self.start()
         lake = get_lake(None, "sample_lake")
-        self.assertEqual(lake.list_datasets(), ["credit_exposures", "usage_limits"])
+        self.assertEqual(lake.list_datasets(), ["credit_exposures", "usage_limits", "usage_limits_dates",
+                                               "usage_limits_dims"])
         df, truncated = lake.query(f"SELECT SUM(amount) AS rwa FROM usage_limits WHERE as_of_date = '2026-03-26' "
                                    f"AND scenario = 'USED' AND resource = 'RWA' AND {STD}")
         self.assertEqual(df.iloc[0].tolist(), [245463])

@@ -1,8 +1,10 @@
 """`kit init --host <host> <folder>`: an analyst's workspace for one coding agent (docs/agent_kit.md §6).
 
-This is the only module that knows a host's file names. The rules (content/rules/) and the skills are written once,
-host-neutral; each host gets them in the files it reads. Check the names against the host's documentation when it
-updates: they change between versions.
+This is the only module that knows a host's file names. The card (content/card.md), the rules (content/rules/) and
+the skills are written once, host-neutral, and every host gets the same layout: the card, loaded every turn; the
+full rules in kit-rules/ for reference; AGENTS.md (the index) and kit.py. Only where the card is loaded from and a
+few host files differ. Check the names against the host's documentation when it updates: they change between
+versions.
 """
 from __future__ import annotations
 
@@ -20,10 +22,15 @@ from . import private_folder
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
 RULES_DIR = KIT_ROOT / "content" / "rules"
-HOST_RULES = KIT_ROOT / "content" / "host_rules"     # one host's extra rule (e.g. Cline: fewer clicks), last
+CARD_SOURCE = KIT_ROOT / "content" / "card.md"
 HOSTS = ("cline", "claude")
-RULE_DIRS = {"cline": (".clinerules", ".clinerules/workflows/{name}.md"),       # where each host's files go
-             "claude": ("kit-rules", ".claude/skills/{name}/SKILL.md")}
+RULES = "kit-rules"                 # the full rules, for reference: the card sends the agent there for rare cases
+# The card is the one rule file loaded every turn: short, because a host may ask a click per file read and a small
+# model's context is small. Each stage's details arrive in the output of the command that starts it.
+CARD = {"cline": ".clinerules/00-kit.md",          # Cline loads every file in .clinerules/
+        "claude": f"{RULES}/00-kit.md"}            # Claude Code: imported by CLAUDE.md
+SKILLS = {"claude": ".claude/skills/{name}/SKILL.md"}   # hosts that pick skills themselves; `start` prints the skill
+GLOBAL_RULES = {"cline": Path.home() / "Documents" / "Cline" / "Rules"}   # a host's rules for every folder
 MANIFEST = ".kit/generated.json"   # the files kit init wrote, so the next init can remove stale ones
 LEGACY = [".clinerules/02-script.md", ".clinerules/03-evidence.md", ".clinerules/04-feedback.md"]  # before the manifest
 
@@ -85,23 +92,20 @@ def init(host: str, folder: str | Path) -> list[str]:
     command = python_command() + " kit.py"
     here = lambda text: text.replace("python kit.py", command)     # the command that works on this machine
     files = {"kit.py": LAUNCHER.format(kit=str(KIT_ROOT), python=sys.executable, command=command)}
-    rules_dir, skill_path = RULE_DIRS[host]
-    rules = {f"{rules_dir}/{p.name}": with_paths(here(p.read_text()), rules_dir)
-             for p in sorted(RULES_DIR.glob("*.md"))}
-    extra = HOST_RULES / f"{host}.md"
-    if extra.is_file():
-        rules[f"{rules_dir}/07-{host}.md"] = with_paths(here(extra.read_text()), rules_dir)
-    sources = {p.stem: p.read_text() for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")}
-    skills = {skill_path.format(name=name): here(skill_text(text, name, front_matter=host == "claude"))
-              for name, text in sources.items()}
+    rules = {f"{RULES}/{p.name}": with_paths(here(p.read_text()), RULES) for p in sorted(RULES_DIR.glob("*.md"))}
+    card = CARD[host]
     files.update(rules)
-    files.update(skills)
-    files["AGENTS.md"] = index(rules, skills, command)
+    files[card] = with_paths(here(CARD_SOURCE.read_text()), RULES)
+    skills = {}
+    if host in SKILLS:
+        skills = {SKILLS[host].format(name=p.stem): here(skill_text(p.read_text(), p.stem, front_matter=True))
+                  for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")}
+        files.update(skills)
+    files["AGENTS.md"] = index(rules, skills, command, card)
     if host == "cline":
         files[".clineignore"] = "runs/*/results/\n.kit/\n"
-    else:                    # Claude Code loads CLAUDE.md and the files it imports (@path): the index, then each rule
-        files["CLAUDE.md"] = "# Analysis workspace (written by kit init)\n\n" + "\n".join(
-            f"@{rel}" for rel in ["AGENTS.md", *rules]) + "\n"
+    else:                    # Claude Code loads CLAUDE.md and the files it imports (@path): the index and the card
+        files["CLAUDE.md"] = "# Analysis workspace (written by kit init)\n\n@AGENTS.md\n@" + card + "\n"
         files[".claude/settings.json"] = json.dumps(CLAUDE_SETTINGS, indent=2) + "\n"
     private_folder(root / "runs")                 # analyses and results: never in git
     private_folder(root / ".kit")
@@ -138,20 +142,21 @@ def with_paths(text: str, rules_dir: str) -> str:
     return re.sub(r"\((0\d-[a-z-]+)\)", lambda m: f"(`{rules_dir}/{m.group(1)}.md`)", text)
 
 
-def index(rules: dict[str, str], skills: dict[str, str], command: str) -> str:
-    """The workspace's AGENTS.md: every rule and skill file by its exact path, so no agent has to assume its host
-    loaded a folder. Hosts that read AGENTS.md get it directly; the rules point to it too."""
+def index(rules: dict[str, str], skills: dict[str, str], command: str, card: str) -> str:
+    """The workspace's AGENTS.md: the card, every rule and skill file by its exact path, and the commands, so no
+    agent has to assume its host loaded a folder. The card is the procedure; the rules are reference."""
     title = lambda text: next((line.lstrip("# ").strip() for line in text.splitlines() if line.startswith("# ")), "")
     lines = ["# Instructions for the coding agent in this analysis workspace (written by kit init: do not edit)", "",
-             "Before your first action, make sure every rule file below is in your context, in this order. Do not",
-             "assume your tool loaded them from their folder: open any you have not read with your file-reading tool.",
-             "They are the whole procedure; where they disagree with anything else, they win.", "", "## Rules", ""]
+             f"The procedure is the card `{card}`; open it if it is not in your context. The kit's commands print",
+             "each stage's details when the stage starts. The rule files below are reference: open one only when the",
+             "card or a command's output does not cover the case in front of you.", "", "## Rules (reference)", ""]
     lines += [f"{i}. `{rel}`: {title(text)}" for i, (rel, text) in enumerate(rules.items(), 1)]
     lines += ["", "## Skills (ready-made analyses)", "",
-              "Open the skill's file before you write its script; its steps become the script's cells.", ""]
-    lines += [f"- `{rel}`: {_first_sentence(text)}" for rel, text in skills.items()] or ["- (none)"]
+              "`start` prints the skill that matches the request in full; its steps become the script's cells.", ""]
+    lines += [f"- `{rel}`: {_first_sentence(text)}" for rel, text in skills.items()]
     lines += ["", "## Commands", "",
-              f"`{command} status | skills | describe [<dataset>] | check <script> | new \"<title>\" | run <script>`.",
+              f"`{command} start \"<request>\" | new \"<title>\" | check <script> | run <script> --plan <code> | "
+              "describe [<dataset>] | skills | status`.",
               f"Only the analyst runs `{command} broker`, in their own terminal.", ""]
     return "\n".join(lines)
 
@@ -162,6 +167,32 @@ def _first_sentence(skill: str) -> str:
     lines = [line for line in body.splitlines() if line.strip()]
     text = lines[1] if len(lines) > 1 else ""
     return textwrap.shorten(re.split(r"(?<=\.)\s", text, maxsplit=1)[0], 140, placeholder=" ...")
+
+
+def global_rule(host: str) -> str:
+    """The host's rule for every folder (`kit install`): in a folder with no kit.py, the first command sets it up and
+    starts the analysis (kit_here.py), so the analyst never runs `kit init` by hand."""
+    command = f'{python_command()} "{KIT_ROOT / "kit_here.py"}" --python "{sys.executable}" --host {host}'
+    return f"""# Analysis kit (for every folder)
+
+In a folder that has no `kit.py` yet, when the analyst asks a question about data, your first and only command is
+`{command} start "<the question, word for word>"`. It sets the folder up for the analysis kit (one approval) and
+starts the analysis; from then on follow the folder's own card (`{CARD[host]}`) and what the commands print.
+In a folder that has `kit.py`, this rule does nothing: the folder's own card applies.
+"""
+
+
+def install(host: str, to: str | Path | None = None) -> Path:
+    """Write the host's global rule (any folder the analyst opens sets itself up on its first question). Returns the
+    file written. A host without a global rules folder is set up per folder with `kit init`."""
+    if host not in GLOBAL_RULES and to is None:
+        raise ValueError(f"{host} has no global rules folder the kit writes to: run `kit init --host {host} <folder>` "
+                         "for each folder instead (or give --to).")
+    folder = Path(to).expanduser() if to else GLOBAL_RULES[host]
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "analysis-kit.md"
+    path.write_text(global_rule(host))
+    return path
 
 
 def python_command() -> str:

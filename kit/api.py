@@ -17,7 +17,8 @@ from agent import config, connectors
 from agent.skills import get_skill, list_skills
 
 from . import private_folder
-from . import brief as _brief, broker, lookup as _lookup, names, settle, pages, runner, standalone, status as _status
+from . import brief as _brief, broker, lookup as _lookup, names, settle, pages, runner, session as _session, standalone, \
+    start as _start, status as _status
 
 
 RUNS_DIR: Path | None = None    # set by a workspace's kit.py (kit init), so analyses live in that workspace
@@ -45,8 +46,15 @@ def start_broker() -> None:
         print("\nBroker not started.", flush=True)
 
 
-def new(title: str, skill: str | None = None, request: str = "") -> dict:
-    """Start an analysis: a script with one empty cell per step of the skill (or one cell when there is none)."""
+def new(title: str, skill: str | None = None, request: str = "", need_session: bool = False) -> dict:
+    """Start an analysis: a script with one empty cell per step of the skill (or one cell when there is none).
+    `need_session` (the command line): refuse without a session from `kit start`, so every analysis begins from
+    the same fixed steps and none inherits another's names (kit/session.py)."""
+    current = _session.load(state_dir())
+    if need_session and current is None:
+        raise ValueError(f"No analysis session is open. Start with `{COMMAND} start \"<the analyst's request>\"`.")
+    if current:                 # the skill only when named: `start` suggests one, it never imposes it
+        request = request or current["request"]
     found = get_skill(skill) if skill else None
     if skill and found is None:
         raise ValueError(f"Unknown skill: {skill}.")
@@ -56,6 +64,7 @@ def new(title: str, skill: str | None = None, request: str = "") -> dict:
     folder.mkdir(parents=True)                 # two analyses started in the same second get -2, -3, ...
     script = folder / "analysis.py"
     script.write_text(scaffold(title, found, request, settle.names_lines(settle.pending(state_dir()))))
+    _session.update(state_dir(), stage=3, script=_display(script), state="script written, not checked yet")
     return {"script": str(script), "folder": str(folder)}
 
 
@@ -102,16 +111,21 @@ def check(script: str) -> dict:
     path = Path(script).resolve()
     text = path.read_text()
     problems = runner.check_script(text) + runner.check_layout(text, _skill_steps(text))
+    limit, extract, extract_problems = settle.extract_limit(text)     # a large extract the analyst asked for
+    problems += extract_problems
     if not problems:         # names settled before the query: known values only (A), no open words (B)
         known = settle.known_values(state_dir(), runs_dir().parent)
         problems += [f"line {s['line']}: {p}" for s in runner.plan(text) if s["op"] == "run_sql" and s["literal"]
-                     for p in settle.value_problems(s["text"], known) + settle.size_problems(s["text"], state_dir())]
+                     for p in settle.value_problems(s["text"], known)
+                     + settle.size_problems(s["text"], state_dir(), limit)
+                     + settle.scan_problems(s["text"])]
         problems += [f"line {s['line']}: {p}" for s in runner.plan(text) if s.get("template")   # values typed into
                      for p in settle.value_problems(runner.parsable(s["template"]), known)]      # a built query
         problems += settle.open_problems(text, state_dir())
     rel = _display(path)
     if problems:
         (path.parent / CHECKED).unlink(missing_ok=True)
+        _session.update(state_dir(), stage=3, script=rel, state="check failed: fix and check again")
         lines = [f"CHECK FAILED: {rel}. Nothing ran.", *[f"  ! {p}" for p in problems],
                  "Fix these cells and check again. Do not ask the analyst to run a script that failed its check."]
         return {"ok": False, "problems": problems, "report": "\n".join(lines)}
@@ -122,8 +136,11 @@ def check(script: str) -> dict:
     plan_file = path.parent / PLAN_FILE
     reused = {s["text"]: r["run"] for s in steps if s["op"] == "run_sql" and s["literal"]
               for r in [runner.reusable(path.parent, s["text"])] if r}
-    plan_file.write_text(pages.plan_page(text, steps, code, rel, CHECKLIST + _extra_checks(steps), MARK_APPROVE,
-                                         reused))
+    big = ([f"- **Large extract: up to {limit:,} rows** ({extract}). It reads far more from the lake than an "
+            "analysis does: approve it only if you need the detail."] if extract else [])
+    plan_file.write_text(pages.plan_page(text, steps, code, rel, big + CHECKLIST + _extra_checks(steps), MARK_APPROVE,
+                                         reused, notice=f"Up to {limit:,} rows: {extract}. This plan reads far more "
+                                         "than an analysis; approve it only if you need the detail." if extract else ""))
     queries = [s for s in steps if s["op"] == "run_sql" and s["text"] not in reused]
     waiting = [c["title"].split(":")[0] for c in runner.split_cells(text)[1:]
                if not runner._written(c["code"]) and c["title"].lower() != "answer"]
@@ -142,9 +159,11 @@ def check(script: str) -> dict:
                 f"wait{'s' * (len(waiting) == 1)} for their result" if waiting else "")
              + f"). {open_hint(plan_file)} Each step shows what it reads; "
              "click a query to see its SQL and filters. Check them and the list at the end.", "",
+             *([f"This plan includes a large extract: up to {limit:,} rows ({extract}).", ""] if extract else []),
              f"Reply `run {code}` to run it, or tell me what to change.", RULE,
              f"Only when the analyst replies `run {code}`: {COMMAND} run {rel} --plan {code}",
              "When the command's approval prompt appears, the analyst checks that its --plan code is the one they sent."]
+    _session.update(state_dir(), stage=3, script=rel, state=f"check passed; waiting for the analyst's `run {code}`")
     return {"ok": True, "plan": steps, "code": code, "file": str(plan_file), "report": "\n".join(lines)}
 
 
@@ -155,9 +174,11 @@ def _extra_checks(steps: list[dict]) -> list[str]:
 
 
 def open_hint(path: Path) -> str:
-    """How the analyst opens a page: from the file explorer, or the file link (a terminal or chat pane that
-    renders links opens it in the default browser)."""
-    return f"Open it in your browser (double-click it in the file explorer, or open {path.resolve().as_uri()})."
+    """How the analyst opens a page. In the editor (VS Code from 1.10x has an integrated browser that opens a local
+    .html file, no server, and reloads it when the kit rewrites it); else the system browser, by the file link."""
+    return (f"Open it in your editor's browser: right-click `{_display(path)}` in the Explorer > Open in Integrated "
+            "Browser (or open the file and click the globe button at the top right). Or in your browser: double-click "
+            f"it in the file explorer, or open {path.resolve().as_uri()}.")
 
 
 def _skill_steps(text: str) -> int | None:
@@ -201,6 +222,11 @@ def run(script: str, plan: str | None = None, fresh: bool = False) -> dict:
         answer_file.unlink(missing_ok=True)
         shared.unlink(missing_ok=True)
     shown = _display(answer_file) if record.get("answer") else None
+    if record.get("answer"):
+        _session.update(state_dir(), stage=4, script=_display(path), state=f"answered (run {record['run']})")
+    else:
+        _session.update(state_dir(), stage=3, script=_display(path), state=f"run {record['run']} {record['status']}: "
+                        "fix the cell the report names, then check again")
     return {"status": record["status"], "record": record,
             "report": runner.report(record, shown, open_hint(answer_file) if shown else "", drawn, problems)}
 
@@ -221,6 +247,9 @@ def page(script: str) -> str:
     lines = [f"Rebuilt `{_display(answer_file)}` from run {record['run']} "
              f"({drawn} chart{'s' * (drawn != 1)}; nothing was run). {open_hint(answer_file)}"]
     lines += [f"  ! {p}" for p in problems]
+    if not drawn and not problems and record["answer"].get("tables"):
+        from . import charts
+        lines.append(charts.hint(list(record["answer"]["tables"])))
     return "\n".join(lines)
 
 
@@ -285,6 +314,26 @@ def brief(request: str, extra_names: list[str] | None = None, lookups: list[str]
     the host asks for each command."""
     return _brief.brief(request, extra_names or [], lookups or [], runs_dir(), state_dir(), COMMAND,
                         runner.markdown_table, describe, skills, log=_note)
+
+
+def start(request: str, extra_names: list[str] | None = None, lookups: list[str] | None = None,
+          skill: str | None = None, profile: bool = False) -> str:
+    """The fixed first command of an analysis: opens a session and prints only what this request needs, layer by
+    layer (kit/start.py). Again with the same request: adds names or lookups to the same session."""
+    return _start.start(request, extra_names or [], lookups or [], skill, runs_dir(), state_dir(), COMMAND,
+                        runner.markdown_table, log=_note, profile=profile)
+
+
+def profile(dataset: str, refresh: bool = False, scan: bool = False) -> str:
+    """A dataset's shape from its small views: members per level and the dates loaded (kit/profile.py). Reads data
+    (two small aggregate queries on the views, never the fact table), so the analyst approves it like a lookup."""
+    from . import profile as _profile
+    return _profile.report(dataset, _profile.read(dataset, state_dir(), refresh, scan), runner.markdown_table)
+
+
+def card(options: list[str]) -> str:
+    """The session card a command's output ends with (empty when no session is open)."""
+    return _session.card(state_dir(), options)
 
 
 def status() -> str:

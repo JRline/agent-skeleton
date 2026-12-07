@@ -10,7 +10,9 @@
   several values (by division, over dates). Write `page.json` beside the script, one entry per chart, each drawing
   one of the answer's `tables=` by its title:
   `{"charts": [{"table": "Change by division", "kind": "barh", "y": "change", "title": "RWA change by division"}]}`
-  `kind` is `bar` (a few categories), `barh` (long names or a ranking) or `line` (dates or ordered steps); `x` is
+  `kind` is `bar` (a few categories), `barh` (long names or a ranking), `line` (dates or ordered steps) or `pie`
+  (shares of one positive total, at most 8 slices; one y column); `"stacked": true` stacks bar or barh series
+  (parts of a whole). `x` is
   the category column (default: the first); `y` is one number column or a list (several give grouped bars or several
   lines; default: every number column). At most 60 bars or 1,000 points: answer with a shorter table for the chart.
   `kit.py run` draws them; after changing only `page.json`, `python kit.py page <script>` redraws `answer.html` from

@@ -24,7 +24,11 @@ from . import lookup as _lookup, names, status as _status
 
 FULL_DOCS = 3                     # datasets whose whole documentation is included
 COMMON = {"what", "how", "why", "show", "give", "list", "which", "the", "is", "are", "did", "does", "do", "please",
-          "can", "could", "and", "vs", "by", "for", "of", "in", "on", "at", "to", "from", "i", "we", "me", "my"}
+          "can", "could", "and", "vs", "by", "for", "of", "in", "on", "at", "to", "from", "i", "we", "me", "my",
+          "a", "an", "each", "every", "over", "as", "with", "per", "all", "any", "this", "that", "it", "its", "be",
+          "was", "were", "has", "have", "into", "out", "up", "chart", "graph", "plot", "table", "since", "between",
+          "extract", "export", "compare", "summarise", "summarize", "get", "find", "calculate", "compute", "draw",
+          "break", "analyse", "analyze", "check", "explain", "tell", "pull", "download", "load", "make", "build"}
 PERIOD = re.compile(r"^(FY\d{2,4}(Q[1-4]|H[12])?|Q[1-4]|H[12]|\d{4}(-\d{2}){0,2})$", re.I)   # dates: rule 01
 
 
@@ -43,6 +47,9 @@ def request_names(request: str, workspace: Path | None) -> list[str]:
     for alias in {n.alias for n in names.glossaries(workspace)}:
         if f" {names.norm(alias)} " in text and alias.lower() not in (f.lower() for f in found):
             found.append(alias)
+    first = re.match(r"\s*([A-Z][\w-]*)", request)        # capitalised only because it starts the sentence:
+    if first and first.group(1) in found and names.find([first.group(1)], workspace)[0]["verdict"] == "NOT FOUND":
+        found.remove(first.group(1))                      # a verb ("Extract ..."), not a name, when nothing matches
     seen, out = set(), []
     for f in found:
         if names.norm(f) and names.norm(f) not in seen:

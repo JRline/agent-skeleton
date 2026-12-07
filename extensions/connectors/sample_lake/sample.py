@@ -298,7 +298,21 @@ def write(path: Path = OUT) -> pd.DataFrame:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, float_format="%.0f")
     generate_credit(df).to_csv(path.parent / "credit_exposures.csv", index=False, float_format="%.0f")
+    views(df, path.parent)
     return df
+
+
+DIMENSIONS = ["book_total", "division", "business_line", "product", "product_id", "region_global", "region_area",
+              "location", "resource", "risk_type", "component", "component_code"]
+DATE_SPLITS = ["resource", "scenario", "version", "method"]
+
+
+def views(df: pd.DataFrame, folder: Path) -> None:
+    """The two small views a real lake keeps beside a large fact table, so nothing has to scan it to learn its shape:
+    the dimension view (one row per hierarchy path in use) and the dates view (one row per split and date loaded)."""
+    df[DIMENSIONS].drop_duplicates().sort_values(DIMENSIONS).to_csv(folder / "usage_limits_dims.csv", index=False)
+    (df[["partition_key", *DATE_SPLITS, "as_of_date"]].drop_duplicates()
+     .sort_values(["partition_key", *DATE_SPLITS, "as_of_date"]).to_csv(folder / "usage_limits_dates.csv", index=False))
 
 
 if __name__ == "__main__":

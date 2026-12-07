@@ -37,8 +37,8 @@ Rules that keep it portable:
    just another wrapper over the same functions.
 2. **Content is written once, in the most widely supported format.** Skills follow the **Agent Skills `SKILL.md`
    layout**: a folder per skill with a `SKILL.md` that has `name` and `description` front matter, plus its
-   resource files. Claude Code reads that layout as it is, and recent Copilot versions do too. For Cline, the
-   adapter generates workflows from the same files.
+   resource files. Claude Code reads that layout as it is, and recent Copilot versions do too. Hosts that do not
+   pick skills themselves (Cline versions without workflows) get the matching skill printed by `kit start`.
 3. **Content names no host features.** Skills say "add a cell that…" or "run the script with `kit run`", never
    "use Cline's Plan mode" or "call the Bash tool".
 4. **Guards live in the core, not in host rules.** A host rule can only ask. The core refuses. Where a host can
@@ -114,9 +114,13 @@ instructions):
 | Module | Does | Reuses from `agent/` |
 |---|---|---|
 | `kit/script.py` | `run_sql`, `read_input`, `answer`. Under `kit run` they talk to the runner; imported outside it they connect directly (the password is asked once and not stored) | replay `_SETUP`, `run_sql`, `fill` |
-| `kit/pages.py`, `kit/templates/page.html`, `kit/charts.py` | The analyst's pages: one predefined template (Material look, self-contained, a Copy button per table that sends tab-separated raw numbers for Excel plus HTML), filled by `pages.py`; charts from `page.json` drawn as inline SVG (bar, barh, line) with the exact value on hover; category labels thinned and slanted so none overlap or leave the picture, axis labels that never repeat, a legend that wraps | — |
+| `kit/pages.py`, `kit/templates/page.html`, `kit/charts.py` | The analyst's pages: one predefined template (Claude's default look: ivory, clay accent, serif headings; self-contained, a Copy button per table that sends tab-separated raw numbers for Excel plus HTML), filled by `pages.py`; charts from `page.json` drawn as inline SVG (bar, barh, stacked bars, line, pie) with the exact value on hover, a crosshair on long lines and legend keys that hide a series; category labels thinned and slanted so none overlap or leave the picture, axis labels that never repeat, a legend that wraps | — |
 | `kit/names.py` | `kit find`: the analyst's words matched against the connectors' and the workspace's `glossary.md` and the datasets' documentation (glossary, exact, initials, shared word, close spelling), with a verdict USE / ASK / NOT FOUND. Documentation only | `connectors.datasets` |
 | `kit/settle.py` | The gates in `kit check` that names were settled before the query: filter values on dimensions must be known (docs, glossary, lookups); the analyst's open words (`.kit/names.json`) must be answered in the docstring's `Names:` lines, shown first on the plan page; each query's rows are estimated from the dictionary and whole-table pulls refused | `connectors`, `names` |
+| `kit/start.py` | `kit start "<request>"`: the fixed first command of every analysis. Opens a session and prints only the request's slice of each layer, in the layers' order: (1) meaning in the data: the datasets the skill names (else those the request's names hit) in full, others one line, one line per name, the `OPEN NAMES` order; (2) skill: the matching skill in full, others one line; (3) run: the `new` command. Again with the same request: names and lookups only. About 2,400 tokens where `brief` prints 6,000 | `session`, `brief`, `names`, `lookup`, `status` |
+| `kit/profile.py` | `kit profile <dataset>` (and `start --profile`): members per hierarchy level and the dates loaded per split (first, latest, how many), from the dataset's small views (`dictionary`, `dates`), never the fact table; `--scan` reads the dataset itself once within its default filters, only where it names no view and the analyst agrees. Kept a day; the size check reads it (an upper bound per filtered level) instead of guessing, and `check` refuses MIN/MAX of a date column the profile holds | `runner`, `connectors` |
+| `kit/session.py` | The analysis session in `.kit/session.json`: id, request, stage (1–5), skill, run state. `start` opens one (and drops the last request's open names, so they cannot reach the next script); `new`, `check` and `run` move it; every command's output ends with its card (stage mark, request, skill, meaning, run, NEXT options). The newest output holds the whole state, so nothing depends on the conversation's history | `settle` |
+| `kit/launch.py`, `kit_here.py` | Self-setup: the host's global rule (`kit install --host cline`) tells the agent, in a folder with no `kit.py`, to call `kit_here.py`, which switches to the kit's interpreter, sets up the folder (`kit init`) and runs `start` | `hosts`, `cli` |
 | `kit/brief.py` | `kit brief`: status, every skill and dataset in full, the glossaries, the request's names (`find`) and any lookups in one command, for hosts that ask a click per command (Cline; rule `content/host_rules/cline.md`) | `status`, `names`, `lookup` |
 | `kit/lookup.py` | `kit lookup`: a dimension's real values (dataset file `dimensions:`, optional `dictionary:` view), read by a query the kit writes, kept a day, matched against the analyst's words; analysis SQL may not match names (`runner.fuzzy_problem`) | `connectors`, `datalake.check_required_filters` |
 | `kit/standalone.py` | `analysis_standalone.py` after each answered run: the script's cells with a Setup cell that needs no kit (getpass sign-in, CSV round trip as under the kit) | — |
@@ -171,12 +175,24 @@ a `.gitignore` of `*` in each: analyses stay in one known place in the project a
 
 | | Cline (now) | Claude Code (later) | GitHub Copilot (later) |
 |---|---|---|---|
-| Rules (all hosts also get `AGENTS.md`, an index of every rule and skill by path) | `.clinerules/*.md` | `kit-rules/*.md`, imported by `CLAUDE.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
-| Skills | `.clinerules/workflows/<skill>.md` (generated from `SKILL.md`) | `.claude/skills/<skill>/` (copied as is) | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
+| Rules (every host: the same card from `content/card.md`, the full rules in `kit-rules/*.md` for reference, and `AGENTS.md`) | the card as `.clinerules/00-kit.md` (loaded every turn) | the card as `kit-rules/00-kit.md`, imported by `CLAUDE.md` with `AGENTS.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
+| Skills | printed by `kit start` (no workflows before Cline 3.16) | `.claude/skills/<skill>/` (copied as is), and printed by `kit start` | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
 | Hiding data from the agent | `.clineignore` | permission deny rules for `Read(runs/*/results/**)` and similar | content exclusion settings |
 | Fewer approvals | "Execute safe commands" for the verbs that touch no data | allow rules for `status`, `skills`, `describe`, `check`, `new`; `kit run` always asks | tool approval settings |
 | Guard before an action | rules only, plus your approval | `PreToolUse` hook calling `kit guard` | rules plus approval (hooks where available) |
 | Tools | `kit` CLI in the terminal | `kit` CLI; MCP server over `kit.api` when allowed | the same |
+
+**A fixed start and a kit-kept session (every host).** Two problems come from the host, not the kit: a
+conversation that held one analysis carries its names, dates and filters into the next, and the way a conversation
+sets itself up depends on the analyst's first words. So every analysis starts in a new conversation, and the card's
+first rule makes `kit start` its first command (a host feature such as a workflow is not needed: some Cline versions
+have none); the kit, not the model, keeps the session
+(`kit/session.py`) and ends every output with its card, so the next step comes from stored state. Context follows
+the same idea: one short card is loaded every turn, and each stage's details arrive in the output of the command
+that starts it (`start` for names and skill, `new` for the script rules, `check` and `run` for theirs), with only
+this request's dataset and skill in full. The card names the three layers' parts of the analysis: skill, meaning
+in the data, run. The kit cannot see where a host's conversation begins: a second question asked in an old task is
+caught only by the card's rule and `start`'s notice, which is why the analyst's habit is "new question, new task".
 
 Check the exact file names and settings against each host's own documentation when its adapter is built. They
 change between versions, which is one more reason to keep them confined to this one layer.

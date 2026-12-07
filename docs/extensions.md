@@ -83,9 +83,8 @@ when_to_use: When the agent should use it (and when not).
 ## Output
 What the answer looks like.
 ```
-`kit new --skill <name>` turns the steps into the script's cells. `kit init` renders the skill for the host: a
-Cline workflow (`.clinerules/workflows/<name>.md`, started with `/<name>.md`) or a Claude Code skill
-(`.claude/skills/<name>/SKILL.md`). The bundled skills were written for the older tool names (`sql_query`,
+`kit new --skill <name>` turns the steps into the script's cells. `kit start` prints the skill that matches the
+request, for every host; `kit init` also renders it as a Claude Code skill (`.claude/skills/<name>/SKILL.md`). The bundled skills were written for the older tool names (`sql_query`,
 `run_python`, `save_as`); the working rules map those to cells until they are converted (docs/agent_kit.md §11).
 
 **General or tied to datasets.** A skill that knows datasets' fields and rules (filters, versions, hierarchies)

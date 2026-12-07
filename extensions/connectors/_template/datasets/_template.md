@@ -2,6 +2,7 @@
 name: my_dataset
 description: One line: what one row is, what it measures, the unit (e.g. daily positions by desk, JPY millions).
 partition_column: fiscal_year
+date_column: as_of_date                 # the as-of date: `kit profile` reads its first and latest dates
 required_filters: `fiscal_year`, `scenario` (or GROUP BY)
 default_filters: fiscal_year = 'FY2025' AND scenario = 'ACTUAL'
 dimensions: division > desk > book; region > location

@@ -54,6 +54,19 @@ def pending(state: Path) -> list[dict]:
     return [e for e in _log(state).values() if not e.get("claimed")]
 
 
+def drop_pending(state: Path, reason: str) -> None:
+    """A new session: the words of the previous request that no script took up stop being pending, so they cannot
+    reach the next analysis's Names lines or block its check (kit/session.py)."""
+    log = _log(state)
+    changed = False
+    for e in log.values():
+        if not e.get("claimed"):
+            e["claimed"] = reason
+            changed = True
+    if changed:
+        (state / LOG).write_text(json.dumps(log, indent=1))
+
+
 def names_lines(entries: list[dict]) -> list[str]:
     """The docstring's Names lines for `kit new`: settled words filled in, open ones with `?` and their options."""
     lines = []
@@ -186,9 +199,27 @@ def value_problems(sql: str, known: dict[tuple[str, str], set[str]]) -> list[str
 # ---------------------------------------------------------------- C: no whole-table pulls at full granularity
 
 MAX_ROWS = 50_000           # a query's estimated result; above it, aggregate higher, filter a block, or fewer dates
-UNSIZED_LEVEL = 20          # members assumed at a top level nobody looked up (top levels are small)
-DATES = 260                 # dates assumed when a date column is grouped but not listed (a year of business days)
-OTHER = 3                   # values assumed for another grouped column that is not listed (a scenario, a version)
+OTHER = 3                   # values assumed for a small split column (a scenario, a version) the profile does not list
+HARD_MAX = 1_000_000        # the most a declared large extract may ask for (Excel holds 1,048,576 rows)
+EXTRACT = re.compile(r"^\s*Large extract:\s*up to\s*([\d,]+)\s*rows\s*\((.+)\)\s*$", re.I | re.M)
+
+
+def extract_limit(text: str) -> tuple[int, str, list[str]]:
+    """The row limit for this script's queries: MAX_ROWS, or what its docstring's `Large extract: up to N rows
+    (<reason>)` line declares (the analyst asked for a large extract and approves it with the plan). Returns the
+    limit, the reason ("" when none is declared) and any problem with the line."""
+    try:
+        doc = ast.get_docstring(ast.parse(text)) or ""
+    except SyntaxError:
+        return MAX_ROWS, "", []
+    m = EXTRACT.search(doc)
+    if not m:
+        return MAX_ROWS, "", []
+    n, reason = int(m.group(1).replace(",", "")), m.group(2).strip()
+    if n > HARD_MAX:
+        return MAX_ROWS, "", [f"Large extract: {n:,} rows is more than the kit's ceiling of {HARD_MAX:,}: split the "
+                              "extract (by period or block) into several scripts."]
+    return max(n, MAX_ROWS), reason, []
 
 
 def _cache_rows(state: Path, dataset: str, levels: list[str], need: int) -> list[dict] | None:
@@ -201,12 +232,86 @@ def _cache_rows(state: Path, dataset: str, levels: list[str], need: int) -> list
     return None
 
 
-def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
-    """Queries that would return the dataset at fine granularity: estimated from the dictionary (the lookups) per
-    hierarchy, at the deepest level grouped and within its filters, times the dates and other columns grouped. A fine
-    level nobody looked up cannot be sized: the agent looks it up first, as an analyst checks the dictionary."""
+def _filter(node) -> tuple[str | None, list[str]]:
+    """One `column = value` or `column IN (...)` filter: the column and its values. A scalar subquery (`= (SELECT
+    MAX(...))`) counts as one value; literals inside a subquery belong to the subquery, not to this filter."""
+    from sqlglot import exp
+    if isinstance(node, exp.In):
+        if not isinstance(node.this, exp.Column) or node.args.get("query"):
+            return None, []                         # IN (SELECT ...): any number of values
+        items = node.expressions
+        col = node.this
+    else:
+        col, other = (node.this, node.expression) if isinstance(node.this, exp.Column) else (node.expression, node.this)
+        if not isinstance(col, exp.Column):
+            return None, []
+        items = [other]
+    values = []
+    for item in items:
+        if isinstance(item, exp.Literal):
+            values.append(item.this)
+        elif isinstance(item, (exp.Subquery, exp.Select)):
+            values.append(f"<subquery {id(item)}>")
+        else:
+            return None, []                         # an expression the kit cannot count
+    return col.name.lower(), values
+
+
+def scan_problems(sql: str) -> list[str]:
+    """MIN or MAX of a dataset's date column scans the whole table (a partition at best) to find one date. Where the
+    dataset names a dates view, the profile already holds the first and latest dates: the script uses them."""
     import sqlglot
     from sqlglot import exp
+    try:
+        tree = sqlglot.parse_one(sql)
+    except sqlglot.errors.ParseError:
+        return []
+    found = connectors.datasets()
+    problems = []
+    for select in tree.find_all(exp.Select):
+        mine = lambda n: n.find_ancestor(exp.Select) is select
+        tables = [found[t.name] for t in select.find_all(exp.Table) if mine(t) and t.name in found]
+        for ds in tables:
+            if not (ds.dates and ds.date_column):
+                continue
+            for agg in select.find_all(exp.Max, exp.Min):
+                col = agg.find(exp.Column)
+                if mine(agg) and col is not None and col.name.lower() == ds.date_column.lower():
+                    problems.append(f"{type(agg).__name__.upper()}({col.name}) on {ds.name} scans the table for one "
+                                    "date: use the first or latest date from the dataset's profile as a literal "
+                                    f"(`kit.py profile {ds.name}`, or `--profile` on `start`).")
+    return problems
+
+
+def _date_range(where, mine, column: str) -> tuple[str | None, str | None]:
+    """A query's own range on its date column (>=, >, <=, <, BETWEEN with literal dates): (from, to), either open."""
+    from sqlglot import exp
+    lo = hi = None
+    if where is None or not column:
+        return lo, hi
+    for node in where.find_all(exp.GTE, exp.GT, exp.LTE, exp.LT, exp.Between):
+        if not mine(node):
+            continue
+        col = node.this if isinstance(node.this, exp.Column) else None
+        if col is None or col.name.lower() != column.lower():
+            continue
+        if isinstance(node, exp.Between):
+            low, high = node.args.get("low"), node.args.get("high")
+            lo = low.this if isinstance(low, exp.Literal) else lo
+            hi = high.this if isinstance(high, exp.Literal) else hi
+        elif isinstance(node.expression, exp.Literal):
+            lo, hi = (node.expression.this, hi) if isinstance(node, (exp.GTE, exp.GT)) else (lo, node.expression.this)
+    return lo, hi
+
+
+def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
+    """Queries that would return the dataset at fine granularity: estimated per hierarchy at the deepest level grouped
+    and within its filters, times the dates and other columns grouped. Sizes come from the dictionary, never a guess:
+    a lookup of the level (exact), else the dataset's profile (kit/profile.py, from its small views). A level or a
+    date column neither has sized is reported: the agent profiles the dataset first, as an analyst checks it."""
+    import sqlglot
+    from sqlglot import exp
+    from . import profile
     try:
         tree = sqlglot.parse_one(sql)
     except sqlglot.errors.ParseError:
@@ -219,6 +324,7 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
         if not tables:
             continue
         ds = found[tables[0]]
+        prof = profile.cached(state, ds.name)
         if any(isinstance(e, exp.Star) or e.find(exp.Star) and not e.find(exp.Count) for e in select.expressions):
             problems.append(f"SELECT * on {ds.name}: name the columns you need, aggregated to the level the "
                             "question needs.")
@@ -226,10 +332,10 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
         filters: dict[str, set[str]] = {}
         where = select.args.get("where")
         for node in (where.find_all(exp.EQ, exp.In) if where else []):
-            col = next(node.find_all(exp.Column), None)
-            values = [lit.this for lit in node.find_all(exp.Literal)]
-            if col is not None and values and mine(node):
-                filters.setdefault(col.name.lower(), set()).update(values)
+            if mine(node):                         # this SELECT's own filters, never a subquery's
+                col, values = _filter(node)
+                if col and values:
+                    filters.setdefault(col, set()).update(values)
         group = select.args.get("group")
         if group:
             grouped = [c.name.lower() for c in group.find_all(exp.Column) if mine(c)]
@@ -248,24 +354,42 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
             need = max([depth] + [low.index(c) for c in filters if c in low])
             rows = _cache_rows(state, ds.name, levels, need)
             if rows is None:
-                if depth >= len(levels) - 2 and len(levels) > 1 or len(levels) == 1:
+                n = profile.estimate(prof, levels, depth, filters)
+                if n is None:
                     unsized.append(levels[depth])
-                    continue
-                factors.append((levels[depth], UNSIZED_LEVEL ** (depth + 1) if depth else UNSIZED_LEVEL))
+                else:
+                    factors.append((levels[depth], n))
                 continue
             keep = [r for r in rows if all(r.get(levels[low.index(c)]) in v for c, v in filters.items() if c in low)]
             factors.append((levels[depth], max(1, len({tuple(r[l] for l in levels[:depth + 1]) for r in keep}))))
+        paths = (prof or {}).get("paths")      # combinations in use across all hierarchies (the dimension view's rows)
+        if paths and len(factors) > 1:          # products x places x components: most combinations do not exist
+            product = 1
+            for _, n in factors:
+                product *= n
+            if product > paths:
+                factors = [(" x ".join(name for name, _ in factors) + " (combinations in use)", paths)]
+        date_col = (ds.date_column or "").lower()
         for col in grouped:
             if col in in_dims:
                 continue
             listed = filters.get(col)
-            factors.append((col if col != "*rows" else "dates (raw rows)",
-                            len(listed) if listed else DATES if "date" in col or col == "*rows" else OTHER))
+            if listed:
+                factors.append((col, len(listed)))
+            elif col == date_col or col == "*rows" or "date" in col:
+                n = profile.date_count(prof, *_date_range(where, mine, date_col or col))
+                if n is None:
+                    unsized.append(col if col != "*rows" else "every row")
+                else:
+                    factors.append((col if col != "*rows" else "dates (raw rows)", n))
+            else:
+                split = {r.get(col) for r in (prof or {}).get("dates", []) if col in r}
+                factors.append((col, len(split) or OTHER))
         if unsized:
-            problems.append(f"{ds.name} grouped by {', '.join(unsized)}, a fine level the kit has not sized: look "
-                            f"it up first (`kit.py lookup {ds.name} {unsized[0]}`, or `--lookup "
-                            f"{ds.name}.{unsized[0]}` in a brief) to see how many there are, then aggregate higher "
-                            "or filter the block the question needs.")
+            problems.append(f"{ds.name} grouped by {', '.join(unsized)}, which the kit has not sized: profile the "
+                            f"dataset first (`kit.py start \"<the same request>\" --profile`, or `kit.py profile "
+                            f"{ds.name}`: counts and dates from its small views, one approval, kept a day), or look "
+                            "the level up, then aggregate higher or filter the block the question needs.")
             continue
         estimate = 1
         for _, n in factors:
@@ -274,5 +398,8 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS) -> list[str]:
             how = " × ".join(f"{name} {n:,}" for name, n in factors)
             problems.append(f"this query on {ds.name} would return about {estimate:,} rows ({how}), more than "
                             f"{limit:,}: it pulls the data at full granularity. Aggregate to the level the question "
-                            "needs, filter the block it is about (settled with the analyst), or fewer dates.")
+                            "needs, filter the block it is about (settled with the analyst), or fewer dates. If the "
+                            "analyst wants this large extract, confirm the size with them, then add the docstring "
+                            f"line `Large extract: up to {(estimate + 999) // 1000 * 1000:,} rows (<their reason>)`: "
+                            "the plan shows it for their approval.")
     return problems

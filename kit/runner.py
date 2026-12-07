@@ -130,9 +130,9 @@ def check_layout(text: str, skill_steps: int | None = None) -> list[str]:
         elif not written[n - 1] and (any(written[n:]) or statements(last)):
             problems.append(f"Step {n} (line {c['line']}) has no code but a later cell does: write the steps in "
                             "order (a step may wait only while every step after it and the Answer wait too).")
-    if skill_steps and len(steps) != skill_steps:
+    if skill_steps and len(steps) < skill_steps:
         problems.append(f"the skill has {skill_steps} steps and the script has {len(steps)} Step cells: one cell "
-                        "per skill step, in the skill's order.")
+                        "per skill step, in the skill's order (a follow-up's cells come after them).")
     return _layout(problems)
 
 
@@ -216,7 +216,28 @@ def check_sql(tree: ast.Module) -> list[str]:
             problem = sql and (fuzzy_problem(sql) or datalake.static_problem(sql))
             if problem:
                 problems.append(f"line {node.lineno}: {problem}")
+            elif isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                problem = _source_problem(node, arg.value)
+                if problem:
+                    problems.append(f"line {node.lineno}: {problem}")
     return problems
+
+
+def _source_problem(node: ast.Call, sql: str) -> str | None:
+    """`source=` names the connector the query's datasets belong to, never a dataset: caught here rather than at run
+    time, where it would cost the analyst a second approval."""
+    given = next((k.value.value for k in node.keywords if k.arg == "source" and isinstance(k.value, ast.Constant)),
+                 node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else None)
+    if not given:
+        return None
+    try:
+        right = datalake.connector_for(sql)
+    except datalake.LakeError:
+        return None
+    if given != right:
+        return (f"source={given!r} is wrong: this query reads datasets of {right}, so use source={right!r} (the "
+                "connector, not the dataset; or leave it out).")
+    return None
 
 
 def plan(text: str) -> list[dict]:
@@ -587,6 +608,9 @@ def report(record: dict, answer_file: str | None = None, how: str = "", charts: 
         if problems:
             lines += ["", f"Charts not drawn (the page was written without them; fix page.json, then the kit's "
                       f"`page` command redraws it):"] + [f"  ! {p}" for p in problems]
+        elif answer["tables"] and not charts:
+            from . import charts as _charts
+            lines += ["", _charts.hint(list(answer["tables"]))]
     elif record["status"] == "failed" and record["cells"]:
         bad = next(c for c in record["cells"] if not c["ok"])
         earlier = sum(1 for q in record["queries"] if q["ok"])       # all ran before the failure: all replay

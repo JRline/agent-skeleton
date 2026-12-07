@@ -166,7 +166,8 @@ def report(dataset: str, column: str, terms: list[str], state: Path, table, refr
         else:
             lines.append(f"\nNo node of {' > '.join(levels)} matches. Tell the analyst it is not there; offer to list "
                          f"the block under a node they know (`--under <level>=<value>`), or another dimension "
-                         f"(`kit.py describe {dataset}` lists them). Never filter on it.")
+                         f"(`kit.py describe {dataset}` lists them). Never filter on it, and do not search the "
+                         f"folder's files for it: the lookup has read the data dictionary.")
     lines.append("\nThe script then filters on exact values the analyst confirmed: a node (= its whole block) or "
                  "members (IN), never a pattern (LIKE). Offer to remember a confirmed meaning in glossary.md.")
     return "\n".join(lines)

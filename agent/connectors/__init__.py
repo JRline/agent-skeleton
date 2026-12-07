@@ -67,6 +67,8 @@ class Dataset:
     body: str = ""                     # meaning, grain, filters, columns: what describe_dataset returns
     dimensions: list[list[str]] = field(default_factory=list)   # hierarchies, top first: names to look up
     dictionary: str = ""               # a dataset to look dimension values up in (a small dimension view)
+    date_column: str = ""              # the as-of date column
+    dates: str = ""                    # a small view of the dates loaded: `<view> by <col>, <col>` (`kit profile`)
 
     def hierarchy(self, column: str) -> list[str]:
         """The hierarchy a dimension column belongs to, from its top down to the column ([] if not a dimension)."""
@@ -154,7 +156,8 @@ def _load(folder: Path) -> Connector:
                      partition_column=dmeta.get("partition_column", ""),
                      required=_required(dmeta.get("required_filters", "")),
                      defaults=dmeta.get("default_filters", "").rstrip("."), body=body,
-                     dimensions=_dimensions(dmeta.get("dimensions", "")), dictionary=dmeta.get("dictionary", ""))
+                     dimensions=_dimensions(dmeta.get("dimensions", "")), dictionary=dmeta.get("dictionary", ""),
+                     date_column=dmeta.get("date_column", ""), dates=dmeta.get("dates", ""))
         conn.datasets[ds.name] = ds
     return conn
 

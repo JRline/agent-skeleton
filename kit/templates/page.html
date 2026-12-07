@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!-- The analysis kit's page template (kit/pages.py fills its three slots: title, mark, body). Self-contained: no
-     external fonts, scripts or styles, so a page opens offline and can be mailed. Material Design look: app bar,
-     cards, data tables, chips, expansion panels; light and dark. The one script copies a table for Excel. -->
+     external fonts, scripts or styles, so a page opens offline and can be mailed. Claude's default look: warm ivory
+     page, near-black ink, the clay accent, quiet borders instead of shadows, serif headings (the system's own serif,
+     no font files); light and dark. The scripts copy a table for Excel and make the charts interactive. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -9,44 +10,45 @@
 <title>{{title}}</title>
 <style>
 :root {
-  --primary: #1a73e8; --on-primary: #fff; --surface: #fff; --background: #f1f3f4; --ink: #202124;
-  --muted: #5f6368; --line: #dadce0; --row-hover: #f8f9fa; --header: #f8f9fa; --code: #f1f3f4;
-  --ok: #188038; --bad: #d93025; --chip: #e8f0fe; --chip-ink: #174ea6;
-  --shadow: 0 1px 2px rgba(60,64,67,.3), 0 1px 3px 1px rgba(60,64,67,.15);
+  --primary: #c15f3c; --accent: #d97757; --on-primary: #fff; --surface: #faf9f5; --background: #f0eee6;
+  --ink: #141413; --muted: #6f6d66; --line: #e3dfd3; --row-hover: #f3f1ea; --header: #f3f1ea; --code: #f0eee6;
+  --ok: #5f7a3f; --bad: #b5402f; --chip: #f5e4da; --chip-ink: #8f3f22;
+  --serif: ui-serif, "Iowan Old Style", Georgia, Cambria, "Times New Roman", serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --primary: #8ab4f8; --on-primary: #202124; --surface: #2d2e31; --background: #202124; --ink: #e8eaed;
-          --muted: #9aa0a6; --line: #5f6368; --row-hover: #35363a; --header: #35363a; --code: #35363a;
-          --ok: #81c995; --bad: #f28b82; --chip: #394457; --chip-ink: #d2e3fc;
-          --shadow: 0 1px 3px rgba(0,0,0,.6); color-scheme: dark; }
+  :root { --primary: #e08a68; --accent: #d97757; --on-primary: #141413; --surface: #30302e; --background: #262624;
+          --ink: #faf9f5; --muted: #a8a59c; --line: #45443f; --row-hover: #3a3936; --header: #3a3936; --code: #1f1e1d;
+          --ok: #a3bd83; --bad: #e5806f; --chip: #4a3227; --chip-ink: #f2bca3; color-scheme: dark; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--background); color: var(--ink);
-       font: 14px/1.5 Roboto, "Segoe UI", system-ui, -apple-system, sans-serif; }
-.app-bar { background: var(--primary); color: var(--on-primary); padding: 16px 24px; box-shadow: var(--shadow); }
-.app-bar h1 { margin: 0; font-size: 22px; font-weight: 400; }
-.app-bar .chip { background: rgba(255,255,255,.2); color: inherit; margin-top: 6px; }
-main { max-width: 1120px; margin: 0 auto; padding: 16px 16px 48px; }
-.card { background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); padding: 16px 20px; margin: 16px 0; }
-.card > h2 { margin: 0 0 8px; font-size: 18px; font-weight: 500; }
+       font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.app-bar { background: var(--background); padding: 22px 24px 14px; border-bottom: 1px solid var(--line);
+           max-width: 1120px; margin: 0 auto; }
+.app-bar h1 { margin: 0; font: 400 26px/1.25 var(--serif); letter-spacing: -.01em; }
+.app-bar .chip { margin-top: 8px; }
+main { max-width: 1120px; margin: 0 auto; padding: 8px 16px 48px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px;
+        margin: 16px 0; }
+.card > h2 { margin: 0 0 10px; font: 400 20px/1.3 var(--serif); }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .card-head h2, .card-head h3 { min-width: 240px; }
-.card-head h2, .card-head h3 { margin: 0; flex: 1; font-size: 16px; font-weight: 500; }
+.card-head h2, .card-head h3 { margin: 0; flex: 1; font: 400 17px/1.3 var(--serif); }
 .chip { display: inline-block; padding: 2px 12px; border-radius: 16px; background: var(--chip); color: var(--chip-ink);
         font-size: 12px; font-weight: 500; }
 .status-ok { background: transparent; color: var(--ok); border: 1px solid var(--ok); }
 .status-bad { background: transparent; color: var(--bad); border: 1px solid var(--bad); }
 .muted { color: var(--muted); } .bad { color: var(--bad); font-weight: 500; }
-.answer { font-size: 18px; line-height: 1.55; white-space: pre-wrap; }
+.answer { font: 18px/1.6 var(--serif); white-space: pre-wrap; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 .facts dt { color: var(--muted); } .facts dd { margin: 0; }
-.button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 16px;
+.button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 8px;
           border: 1px solid var(--line); background: var(--surface); color: var(--primary); font: 500 13px inherit;
           font-family: inherit; cursor: pointer; text-decoration: none; }
 .button:hover { background: var(--row-hover); }
 .button svg { width: 16px; height: 16px; fill: currentColor; }
-.table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--line); border-radius: 4px; }
+.table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--line); border-radius: 8px; }
 table.data { border-collapse: collapse; width: 100%; font-size: 13px; }
 table.data th { position: sticky; top: 0; background: var(--header); color: var(--muted); font-weight: 500;
                 text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -61,20 +63,29 @@ summary::before { content: "▸"; color: var(--muted); transition: transform .15
 details[open] > summary::before { transform: rotate(90deg); }
 details > .panel { padding: 0 4px 12px 22px; }
 pre { background: var(--code); padding: 10px 12px; border-radius: 4px; overflow-x: auto; font-size: 12.5px;
-      font-family: "Roboto Mono", Consolas, Menlo, monospace; margin: 8px 0; }
-.code { font: 500 28px "Roboto Mono", Consolas, Menlo, monospace; letter-spacing: .12em; color: var(--primary); }
+      font-family: ui-monospace, "SF Mono", Consolas, Menlo, monospace; margin: 8px 0; }
+.code { font: 500 28px ui-monospace, "SF Mono", Consolas, Menlo, monospace; letter-spacing: .12em; color: var(--primary); }
 .step-title { font-weight: 500; }
 .chart-wrap { overflow-x: auto; }   /* a narrow window scrolls the chart instead of shrinking its text */
 svg.chart { width: 100%; min-width: 600px; height: auto; display: block; }
 svg.chart .grid { stroke: var(--line); stroke-width: 1; }
 svg.chart .zero { stroke: var(--muted); stroke-width: 1.2; }
 svg.chart .muted { fill: var(--muted); } svg.chart .ink { fill: var(--ink); }
-svg.chart .mark:hover { opacity: .8; }
+svg.chart .key { cursor: pointer; }
+svg.chart [data-s] { transition: opacity .15s; }
+svg.chart.focus [data-s]:not(.on) { opacity: .15; }            /* a clicked key: its series stands out */
+svg.chart.focus polyline.on { stroke-width: 3.5; }
+svg.chart.hovering .mark:not(.hover) { opacity: .45; }          /* the bar or slice under the mouse stands out */
+svg.chart .mark { cursor: default; }
+svg.chart .cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart-tip { position: fixed; z-index: 9; pointer-events: none; background: #141413; color: #faf9f5; font-size: 12px;
+             padding: 6px 9px; border-radius: 4px; line-height: 1.5; display: none; white-space: nowrap; }
+.chart-tip i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
 ul.checks { margin: 0; padding-left: 20px; } ul.checks li { margin: 4px 0; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff;
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #141413; color: #faf9f5;
          padding: 10px 16px; border-radius: 4px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .toast.show { opacity: 1; }
-@media print { .button, .toast { display: none; } .card { box-shadow: none; border: 1px solid #ccc; }
+@media print { .button, .toast { display: none; } .card { border: 1px solid #ccc; }
                details > .panel { display: block; } .table-wrap { max-height: none; } }
 </style>
 </head>
@@ -128,6 +139,77 @@ ul.checks { margin: 0; padding-left: 20px; } ul.checks li { margin: 4px 0; }
     } else {
       fail();
     }
+  });
+})();
+</script>
+<script>
+// Charts: hover a bar, slice or point for its value (one styled tip, shown at once); on a line chart a crosshair
+// shows every series at the date under the mouse (values in the chart's data-line attribute, written by the kit).
+// Click a legend key to highlight its series; click it again to show all. Without this script the SVG <title>s
+// still give each value on hover.
+(function () {
+  var tip = document.createElement("div");
+  tip.className = "chart-tip";
+  document.body.appendChild(tip);
+  function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+  function place(event) {
+    tip.style.display = "block";
+    var left = event.clientX + 14, w = tip.offsetWidth;
+    tip.style.left = (left + w > window.innerWidth ? event.clientX - w - 14 : left) + "px";
+    tip.style.top = (event.clientY + 14) + "px";
+  }
+  function hide() { tip.style.display = "none"; }
+  function fmt(v) { return v === null ? "no value" : v.toLocaleString(undefined, {maximumFractionDigits: 2}); }
+  // The marks' own <title>s become the styled tip (the browser's tip comes late and would show as well).
+  document.querySelectorAll("svg.chart .mark > title").forEach(function (t) {
+    t.parentNode.setAttribute("data-tip", t.textContent);
+    t.remove();
+  });
+  document.querySelectorAll("svg.chart").forEach(function (svg) {
+    var line = svg.parentNode.hasAttribute("data-line");
+    svg.addEventListener("mouseover", function (event) {
+      var mark = event.target.closest(".mark[data-tip]");
+      if (!mark || line) return;
+      var parts = mark.getAttribute("data-tip").split(" · ");
+      tip.innerHTML = "<b>" + esc(parts[0]) + "</b>" + (parts[1] ? "<div>" + esc(parts.slice(1).join(" · ")) + "</div>" : "");
+      svg.classList.add("hovering"); mark.classList.add("hover");
+    });
+    svg.addEventListener("mousemove", function (event) {
+      if (!line && event.target.closest(".mark[data-tip]")) place(event);
+    });
+    svg.addEventListener("mouseout", function (event) {
+      var mark = event.target.closest(".mark");
+      if (mark && !line) { mark.classList.remove("hover"); svg.classList.remove("hovering"); hide(); }
+    });
+  });
+  document.addEventListener("click", function (event) {
+    var key = event.target.closest("svg.chart .key");
+    if (!key) return;
+    var svg = key.closest("svg"), s = key.getAttribute("data-s"), same = svg.getAttribute("data-focus") === s;
+    svg.querySelectorAll("[data-s]").forEach(function (el) { el.classList.toggle("on", !same && el.getAttribute("data-s") === s); });
+    svg.classList.toggle("focus", !same);
+    if (same) { svg.removeAttribute("data-focus"); } else { svg.setAttribute("data-focus", s); }
+  });
+  document.querySelectorAll(".chart-wrap[data-line]").forEach(function (wrap) {
+    var data = JSON.parse(wrap.getAttribute("data-line")), svg = wrap.querySelector("svg");
+    var cross = svg.querySelector(".cross"), n = data.labels.length;
+    svg.addEventListener("mousemove", function (event) {
+      var pt = svg.createSVGPoint();
+      pt.x = event.clientX; pt.y = event.clientY;
+      var x = pt.matrixTransform(svg.getScreenCTM().inverse()).x;
+      var i = n > 1 ? Math.round((x - data.x0) / (data.x1 - data.x0) * (n - 1)) : 0;
+      if (i < 0 || i >= n) { hide(); cross.setAttribute("visibility", "hidden"); return; }
+      var cx = n > 1 ? data.x0 + (data.x1 - data.x0) * i / (n - 1) : (data.x0 + data.x1) / 2;
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      var focus = svg.getAttribute("data-focus");
+      tip.innerHTML = "<b>" + esc(data.labels[i]) + "</b>" + data.series.map(function (s, j) {
+        var row = '<i style="background:' + s.colour + '"></i>' + esc(s.name) + ": " + fmt(s.values[i]);
+        return "<div" + (focus === null ? "" : String(j) === focus ? ' style="font-weight:600"' : ' style="opacity:.55"') +
+               ">" + row + "</div>";
+      }).join("");
+      place(event);
+    });
+    svg.addEventListener("mouseleave", function () { hide(); cross.setAttribute("visibility", "hidden"); });
   });
 })();
 </script>
