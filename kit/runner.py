@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -334,10 +335,10 @@ def run(script: Path, fresh: bool = False) -> dict:
     own errors: they are in the record)."""
     script = Path(script).resolve()
     run_dir = script.parent
-    text = script.read_text()
+    text = script.read_text(encoding="utf-8")
     n = _next_number(run_dir)
     (run_dir / "history").mkdir(exist_ok=True)
-    (run_dir / "history" / f"{n:03d}.py").write_text(text)
+    (run_dir / "history" / f"{n:03d}.py").write_text(text, encoding="utf-8")
     record = {"run": n, "script": script.name, "started": datetime.now().isoformat(timespec="seconds"),
               "sha": hashlib.sha256(text.encode()).hexdigest()[:12], "queries": [], "cells": [], "answer": None,
               "fresh": fresh}
@@ -362,7 +363,7 @@ def _mark_steps(text: str, run_dir: Path, n: int, record: dict) -> None:
     and which steps are still to write (the report says what comes next)."""
     cells = split_cells(text)
     before = run_dir / "history" / f"{n - 1:03d}.py"
-    old = {c["title"]: c["code"] for c in split_cells(before.read_text())} if before.is_file() else {}
+    old = {c["title"]: c["code"] for c in split_cells(before.read_text(encoding="utf-8"))} if before.is_file() else {}
     for cell in record["cells"]:
         code = cells[cell["cell"] - 1]["code"] if cell["cell"] <= len(cells) else None
         mine = [q for q in record["queries"] if q["cell"] == cell["cell"]]
@@ -381,9 +382,9 @@ def _execute(text: str, run_dir: Path, n: int, record: dict) -> None:
            "internal_modules": sorted(pysandbox._INTERNAL_MODULES)}
     child = Path(__file__).with_name("_child.py")
     with tempfile.TemporaryDirectory() as empty:
-        proc = subprocess.Popen([sys.executable, "-I", "-B", str(child)], cwd=empty, stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                env={"LANG": "C.UTF-8"})
+        proc = subprocess.Popen([sys.executable, "-I", "-B", "-X", "utf8", str(child)], cwd=empty,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                encoding="utf-8", errors="replace", env=child_env())
         try:
             done = _talk(proc, job, results, n, record)
         finally:
@@ -403,6 +404,14 @@ def _execute(text: str, run_dir: Path, n: int, record: dict) -> None:
     if failed:                          # the cells after the failed one never ran: the report lists them as such
         record["not_run"] = [{"cell": i, "title": c["title"], "line": c["line"]}
                              for i, c in enumerate(job["cells"], 1) if i > failed["cell"]]
+
+
+def child_env() -> dict:
+    """The script process's environment: nearly empty, so no setting of the analyst's leaks into it. UTF-8 whatever
+    the system's language (`-X utf8` too: a Japanese Windows defaults to cp932). Windows needs SYSTEMROOT (and
+    keeps TEMP) or Python cannot start its random numbers, sockets or temporary files."""
+    keep = ("SYSTEMROOT", "TEMP", "TMP") if os.name == "nt" else ()
+    return {"LANG": "C.UTF-8", **{k: os.environ[k] for k in keep if k in os.environ}}
 
 
 def _talk(proc, job: dict, results: Path, n: int, record: dict) -> dict | None:
@@ -460,7 +469,7 @@ def reusable(run_dir: Path, sql: str) -> dict | None:
     replaying the steps already done costs no query, so a step-by-step analysis never re-reads what it has."""
     for path in sorted((run_dir / "history").glob("*.json"), reverse=True):
         try:
-            old = json.loads(path.read_text())
+            old = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             continue
         age = time.time() - datetime.fromisoformat(old["started"]).timestamp()
@@ -515,7 +524,7 @@ def _keep_tables(answer: dict, results: Path) -> dict:
     saved = {}
     for i, (title, text) in enumerate(answer.pop("tables").items(), 1):
         path = results / f"answer_{i}_{_slug(title)}.csv"
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         saved[title] = f"results/{path.name}"
     answer["tables"] = saved
     return answer
@@ -523,8 +532,8 @@ def _keep_tables(answer: dict, results: Path) -> dict:
 
 def _keep(run_dir: Path, n: int, record: dict) -> None:
     text = json.dumps(record, indent=1, default=str)
-    (run_dir / "history" / f"{n:03d}.json").write_text(text)
-    (run_dir / "record.json").write_text(text)
+    (run_dir / "history" / f"{n:03d}.json").write_text(text, encoding="utf-8")
+    (run_dir / "record.json").write_text(text, encoding="utf-8")
 
 
 def _next_number(run_dir: Path) -> int:

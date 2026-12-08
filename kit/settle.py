@@ -37,7 +37,7 @@ HEADING = "Names"
 
 def _log(state: Path) -> dict:
     path = state / LOG
-    return json.loads(path.read_text()) if path.is_file() else {}
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def record(state: Path, term: str, verdict: str, candidates: list[str], how: str) -> None:
@@ -46,7 +46,7 @@ def record(state: Path, term: str, verdict: str, candidates: list[str], how: str
     log = _log(state)
     log[names.norm(term)] = {"term": term, "verdict": verdict, "candidates": candidates[:6], "how": how,
                              "at": time.time(), "claimed": None}
-    (state / LOG).write_text(json.dumps(log, indent=1))
+    (state / LOG).write_text(json.dumps(log, indent=1), encoding="utf-8")
 
 
 def pending(state: Path) -> list[dict]:
@@ -64,7 +64,7 @@ def drop_pending(state: Path, reason: str) -> None:
             e["claimed"] = reason
             changed = True
     if changed:
-        (state / LOG).write_text(json.dumps(log, indent=1))
+        (state / LOG).write_text(json.dumps(log, indent=1), encoding="utf-8")
 
 
 def names_lines(entries: list[dict]) -> list[str]:
@@ -119,7 +119,7 @@ def claim(text: str, state: Path, script: str) -> None:
         if not e.get("claimed") and key in have:
             e["claimed"] = script
     if log:
-        (state / LOG).write_text(json.dumps(log, indent=1))
+        (state / LOG).write_text(json.dumps(log, indent=1), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- A: only values the kit has seen

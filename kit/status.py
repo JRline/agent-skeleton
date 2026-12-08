@@ -45,7 +45,8 @@ def recent_analyses(runs: Path, n: int = 3) -> list[tuple[str, str]]:
     out = []
     for folder in folders:
         record = folder / "record.json"
-        status = json.loads(record.read_text()).get("status", "?") if record.is_file() else "not run yet"
+        status = (json.loads(record.read_text(encoding="utf-8")).get("status", "?") if record.is_file()
+                  else "not run yet")
         out.append((folder.name, status))
     return out
 
@@ -68,6 +69,10 @@ def report(runs: Path, state: Path, command: str) -> str:
         [[name, c.kind, states[name][0].upper(), states[name][1], ", ".join(sorted(c.datasets)) or "none"]
          for name, c in conns.items()], ["Source", "Kind", "State", "Note", "Datasets"]) if conns else "(none)"]
     lines += [f"! {e}" for e in connectors.ERRORS]
+    if broker.LAST_PROBLEM and any(c.needs_login for c in conns.values()):
+        lines.append(f"! A broker was started but does not answer ({broker.LAST_PROBLEM[0]}). If its window is closed, "
+                     "start it again; if it is open, a firewall or security tool may block local connections "
+                     "(127.0.0.1) for Python: show the analyst this line.")
     lines += ["", markdown_table([["Skills", ", ".join(s.name for s in skills) or "(none)"],
                                   [f"Input files ({config.inputs_dir()})", ", ".join(inputs) or "(none)"],
                                   ["Recent analyses", "; ".join(f"{f} ({s})" for f, s in recent) or "(none)"]],
@@ -91,17 +96,20 @@ def report(runs: Path, state: Path, command: str) -> str:
 
 def sign_in_steps(sources: list[str], workspace: Path, command: str) -> list[str]:
     """The sign-in, as steps the analyst follows outside the chat: the agent never runs the broker or sees the
-    password, so the steps say where to type, what to type, what they should see and what to tell the agent."""
+    password, so the steps say where to type, what to type, what they should see and what to tell the agent.
+    The command names the workspace's kit.py by its full path: a terminal opens in the user's home or the Python
+    folder, and `cd` in the Windows Command Prompt does not change drive, so `kit.py` alone may not be found or may
+    be another folder's. Quoted, it works in PowerShell, the Command Prompt and macOS shells alike."""
+    full = command.replace("kit.py", f'"{workspace / "kit.py"}"') if "kit.py" in command else command
     return ["**[Workflow 1/5 · Setup] · Needs you, outside this chat**", "",
             "Do this in **your own terminal**: a new terminal window, or a VS Code terminal you open yourself "
             "(Terminal > New Terminal), not the one I use.",
-            f"1. Go to this workspace: `cd \"{workspace}\"`",
-            f"2. Run: `{command} broker`",
-            f"3. Enter your user ID and password for {', '.join(sources)} when it asks (the password does not show "
-            "as you type). You should see `Broker ready (sources: ...)`.",
-            "4. Leave that window open while you work, come back here and tell me \"signed in\".",
+            f"1. Run this (it works from any folder: it names this workspace's kit.py in full): `{full} broker`",
+            f"2. Enter your user ID and password for {', '.join(sources)} when it asks (the password does not show "
+            f"as you type). You should see `Broker ready for {workspace} (sources: ...)`.",
+            "3. Leave that window open while you work, come back here and tell me \"signed in\".",
             f"If it says the sign-in failed three times, check your user ID and password. If they are right, run "
-            f"`{command} signin-test` in the same window and send its last lines to the kit's administrator.",
+            f"`{full} signin-test` in the same window and send its last lines to the kit's administrator.",
             "Never paste your password into this chat."]
 
 

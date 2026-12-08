@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,8 +37,29 @@ class Name:
     exact_only: bool = False   # a code ("CIB-CL-RF"): only its exact spelling matches, never a word inside it
 
 
+def _script(ch: str) -> str:
+    """The writing system of a letter, to split Japanese, which has no spaces between words, where it changes:
+    ベルメア工業 -> ベルメア 工業, so a katakana name matches without its kanji suffix (and 株式会社 apart)."""
+    if "\u30a0" <= ch <= "\u30ff":
+        return "katakana"                         # includes ー, the long-vowel mark
+    if "\u3040" <= ch <= "\u309f":
+        return "hiragana"
+    if "\u4e00" <= ch <= "\u9fff" or ch in "々〆":
+        return "kanji"
+    return "other"
+
+
 def norm(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", text.lower().replace("&", " and ")).strip()
+    """Lower-case words with spaces between them. NFKC first: half-width ｶﾅ and full-width ＡＢＣ (common in
+    Japanese systems) become カナ and abc. Letters of any language are kept (é, 東京), not only a-z."""
+    text = unicodedata.normalize("NFKC", text).casefold().replace("&", " and ")
+    text = re.sub(r"[\W_]+", " ", text)
+    out = []
+    for prev, ch in zip(" " + text, text):
+        if prev != " " and ch != " " and _script(prev) != _script(ch):
+            out.append(" ")
+        out.append(ch)
+    return "".join(out).strip()
 
 
 def _words(text: str) -> list[str]:

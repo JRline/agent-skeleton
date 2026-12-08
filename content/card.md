@@ -6,8 +6,8 @@ commands print, one command per stage.
 
 ## Start and the session card
 - A new question starts a new analysis: your first command is `python kit.py start "<the question, word for word>"`.
-  Run nothing before it: do not open, list or search files. In a folder with no `kit.py` yet, use the start command
-  your global instructions give (it sets the folder up first).
+  Run nothing before it: no file reads, lists or searches. With no `kit.py` yet, use your global instructions' start
+  command (it sets up the folder). PowerShell: `$` words in '...'.
 - One analysis per conversation. A different question in a conversation that already holds one: reply only "This
   is a new analysis: please start a new conversation (a new task) and ask it there." Never start one yourself. A
   follow-up on the same analysis (other dates, slice or breakdown, a drill-down, a chart) stays here: add Step

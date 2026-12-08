@@ -26,14 +26,14 @@ STAGES = {1: "Setup", 2: "Agree the request", 3: "Script", 4: "Answer", 5: "Next
 def load(state: Path) -> dict | None:
     path = state / FILE
     try:
-        return json.loads(path.read_text()) if path.is_file() else None
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     except (OSError, ValueError):
         return None
 
 
 def _save(state: Path, session: dict) -> dict:
     private_folder(state)
-    (state / FILE).write_text(json.dumps(session, indent=1))
+    (state / FILE).write_text(json.dumps(session, indent=1), encoding="utf-8")
     return session
 
 

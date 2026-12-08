@@ -10,6 +10,27 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The broker serves lookups and profiles, and works from any folder.** `kit/broker.py` refused every
+  `kit lookup`, `kit profile` and `start --lookup/--profile` query, because those save into `.kit/lookups/` and
+  `.kit/profiles/`, not `runs/`. On a source that needs a login (production), names could never be looked up. It now
+  accepts those two caches (never `.kit/` itself, which holds its key). The sign-in steps in `kit.py status` name the
+  workspace's `kit.py` by its full path (`python "<workspace>\kit.py" broker`), since a terminal may open in the
+  Python folder and `cd` in the Command Prompt does not change drive. The broker prints the workspace it serves, and
+  warns when started outside one (`python -m kit broker`). `kit.py status` says why a started broker does not answer
+  (window closed, or local connections blocked). Tested across processes: mock lake with a password, broker in its
+  own process started from another folder, `kit run` in a third, wrong password then the right one, broker killed.
+
+- **Japanese Windows (cp932) and PowerShell.** Every file the kit reads or writes names UTF-8 (`kit/`, `agent/`,
+  tests): on a Japanese system `kit init` failed at once with a decode error, and results with Japanese names would
+  have been written in cp932. The script process runs with `-X utf8` and keeps `SYSTEMROOT`/`TEMP` on Windows
+  (`runner.child_env`), without which Python cannot start there. Console output a code page cannot show prints `?`
+  instead of stopping. `names.norm` keeps letters of any language (it kept only a-z, so a Japanese name never
+  matched, even typed exactly), normalises half-width/full-width forms, and splits Japanese where the script changes.
+  `kit init` writes `py kit.py` where `python` is only the Microsoft Store stub. The card tells the agent to put
+  words holding `$` in single quotes in PowerShell. Tests run under a Shift-JIS locale too.
+  **What this changes for you:** run `kit init` again in each workspace (the card changed); give the analyst the
+  new sign-in steps from `kit.py status`.
+
 - **Docs caught up with the kit.** `README.md`, `AGENTS.md`, `docs/deploy_kit.md`, `docs/agent_kit.md`,
   `docs/extensions.md` and `docs/dataset_entry.md` now describe `kit start` as the first command, profiles and
   cached dictionaries, column-named datasets, large extracts, chart kinds, `answer.xlsx`, and linked detail views

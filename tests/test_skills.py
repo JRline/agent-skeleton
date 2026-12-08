@@ -66,9 +66,9 @@ class ExtensionsFitTogether(TempDirs):
         self.assertEqual((conn.kind, conn.needs_login), ("odbc", True))
         self.assertEqual(conn.datasets, {})                                  # its _template.md is skipped
         meta, _ = connectors.parse_front_matter(
-            (config.connectors_dir() / "_template" / "datasets" / "_template.md").read_text())
+            (config.connectors_dir() / "_template" / "datasets" / "_template.md").read_text(encoding="utf-8"))
         self.assertEqual(connectors._required(meta["required_filters"]), [["fiscal_year"], ["scenario", "GROUP BY"]])
-        skill = parse_skill((config.SKILLS_DIR / "_template.md").read_text())
+        skill = parse_skill((config.SKILLS_DIR / "_template.md").read_text(encoding="utf-8"))
         self.assertEqual((skill.datasets, len(skill.steps)), (["my_dataset"], 3))
         self.assertNotIn("my_skill", [s.name for s in list_skills()])       # templates are never loaded
         self.assertNotIn("_template", connectors.all_connectors())

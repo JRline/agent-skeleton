@@ -92,13 +92,15 @@ def init(host: str, folder: str | Path) -> list[str]:
     command = python_command() + " kit.py"
     here = lambda text: text.replace("python kit.py", command)     # the command that works on this machine
     files = {"kit.py": LAUNCHER.format(kit=str(KIT_ROOT), python=sys.executable, command=command)}
-    rules = {f"{RULES}/{p.name}": with_paths(here(p.read_text()), RULES) for p in sorted(RULES_DIR.glob("*.md"))}
+    rules = {f"{RULES}/{p.name}": with_paths(here(p.read_text(encoding="utf-8")), RULES)
+             for p in sorted(RULES_DIR.glob("*.md"))}
     card = CARD[host]
     files.update(rules)
-    files[card] = with_paths(here(CARD_SOURCE.read_text()), RULES)
+    files[card] = with_paths(here(CARD_SOURCE.read_text(encoding="utf-8")), RULES)
     skills = {}
     if host in SKILLS:
-        skills = {SKILLS[host].format(name=p.stem): here(skill_text(p.read_text(), p.stem, front_matter=True))
+        skills = {SKILLS[host].format(name=p.stem):
+                  here(skill_text(p.read_text(encoding="utf-8"), p.stem, front_matter=True))
                   for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")}
         files.update(skills)
     files["AGENTS.md"] = index(rules, skills, command, card)
@@ -113,15 +115,15 @@ def init(host: str, folder: str | Path) -> list[str]:
         private_folder(root)                      # kit's repository (generated files, the analyst's glossary, inputs)
     glossary = root / "glossary.md"           # the analyst's own words: kept across `kit init`, never overwritten
     if not glossary.exists():
-        glossary.write_text(GLOSSARY_START)
+        glossary.write_text(GLOSSARY_START, encoding="utf-8")
     remove_stale(root, set(files))
     for rel, text in files.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
     manifest = root / MANIFEST
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps(sorted(files), indent=1) + "\n")
+    manifest.write_text(json.dumps(sorted(files), indent=1) + "\n", encoding="utf-8")
     return [str(root / rel) for rel in files]
 
 
@@ -129,7 +131,7 @@ def remove_stale(root: Path, keep: set[str]) -> None:
     """Delete files an earlier `kit init` wrote that this one does not (a renamed rule, a removed skill), so the
     host never reads an old rule beside the new one. Only files in the manifest: the analyst's own files stay."""
     manifest = root / MANIFEST
-    old = json.loads(manifest.read_text()) if manifest.is_file() else LEGACY
+    old = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else LEGACY
     for rel in set(old) - keep:
         path = (root / rel).resolve()
         if root in path.parents and path.is_file():
@@ -191,14 +193,18 @@ def install(host: str, to: str | Path | None = None) -> Path:
     folder = Path(to).expanduser() if to else GLOBAL_RULES[host]
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "analysis-kit.md"
-    path.write_text(global_rule(host))
+    path.write_text(global_rule(host), encoding="utf-8")
     return path
 
 
 def python_command() -> str:
     """`python` where it exists, else `python3` (macOS has only python3): the launcher then switches to the
-    kit's own interpreter, so any Python 3 on the PATH will do."""
-    return "python" if shutil.which("python") else "python3"
+    kit's own interpreter, so any Python 3 on the PATH will do. On Windows, `python` may be only the Microsoft Store
+    stub (in WindowsApps), which opens the Store instead of running: the `py` launcher is used then."""
+    found = shutil.which("python")
+    if found and "windowsapps" in found.lower() and shutil.which("py"):
+        return "py"
+    return "python" if found else "python3"
 
 
 def skill_text(source: str, name: str, front_matter: bool = False) -> str:

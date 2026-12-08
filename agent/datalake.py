@@ -188,7 +188,7 @@ class Lake:
             cur = conn.cursor()
             cur.execute(self._limit(sql, limit + 1))
             cols = [d[0] for d in cur.description]
-            with open(path, "w", newline="") as f:
+            with open(path, "w", newline="", encoding="utf-8") as f:
                 out = csv.writer(f)
                 out.writerow(cols)
                 while rows := cur.fetchmany(chunk):

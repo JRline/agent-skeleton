@@ -155,21 +155,37 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 
 ## 7. Sign in (only for sources that need a login)
 
-The analyst opens their **own** terminal in the workspace (a separate window, or a VS Code terminal that Cline did
-not open) and runs:
+The analyst opens their **own** terminal (a separate window, or a VS Code terminal that Cline did not open) and
+runs the workspace's `kit.py` by its full path, which `kit.py status` prints in the sign-in steps:
 
-    python kit.py broker
+    python "C:\Users\me\analysis\kit.py" broker
+
+The full path matters: a new terminal opens in the home or the Python folder, and in the Windows Command Prompt
+`cd` does not change drive, so a bare `kit.py` may not be found, or may be another folder's. The broker serves the
+workspace whose `kit.py` started it, whatever the current folder, and says which in its first line
+(`Broker ready for <workspace> ...`). Started as `python -m kit broker` from the kit's folder, it serves the kit's
+own sandbox instead (it prints a note): no workspace's `kit run` would reach it.
 
 It asks for the user ID and password once and keeps them in memory only. It tests them straight away with one
 catalogue call (no data): a wrong password is reported in the broker's window and asked again, up to three times,
 after which the broker stops without starting. It then serves `kit run`'s queries until Ctrl+C, printing one line per
 query. Ctrl+C stops it within a second, also on Windows and in the middle of a long query (a query already sent
 keeps running on the lake server until it ends). If the source stops accepting the sign-in while it runs (a password changed or expired), the broker asks for
-it again in its window and retries that query once. The broker writes results only into the workspace's `runs/` folder, and only
-for checked read-only SELECTs. Without it, a query on a source that needs a login fails with a message saying to
+it again in its window and retries that query once. The broker writes results only into the workspace's `runs/` folder and the kit's
+lookup and profile caches (`.kit/lookups/`, `.kit/profiles/`), and only for checked read-only SELECTs. Without it, a query on a source that needs a login fails with a message saying to
 start it. The agent must not start the broker. Refuse if it asks to run it.
 
 The synthetic trial lake needs no login, so skip this step for a trial.
+
+If `kit.py status` says "A broker was started but does not answer", the broker's window was closed (start it
+again) or a firewall or security tool blocks local connections (127.0.0.1) for Python: the line gives the error.
+
+**Windows with a Japanese (or other non-English) system language.** The kit reads and writes every file as UTF-8,
+whatever the system's code page (cp932 on a Japanese Windows), so rules, skills, results and Japanese names in the
+data work unchanged. Names are matched after Unicode normalisation (half-width ｶﾅ = カナ, ＡＢＣ = ABC), and a
+Japanese name is split where the script changes (ベルメア工業 = ベルメア + 工業), so a partial name is found and
+offered for the analyst to confirm. Output a console cannot show appears as `?` rather than stopping the command.
+Where `python` is only the Microsoft Store stub, `kit init` writes `py kit.py` into the rules.
 
 ## 8. Run an analysis
 

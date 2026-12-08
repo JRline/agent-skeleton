@@ -12,5 +12,5 @@ def private_folder(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     ignore = folder / ".gitignore"
     if not ignore.exists():
-        ignore.write_text("# Written by the analysis kit: nothing in this folder goes into git.\n*\n")
+        ignore.write_text("# Written by the analysis kit: nothing in this folder goes into git.\n*\n", encoding="utf-8")
     return folder

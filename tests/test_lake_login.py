@@ -190,9 +190,9 @@ class OdbcTemplate(TempDirs):
                  "dsn": 'KIND = "odbc"\nDSN = "LakeDSN"\n', "nokind": 'DESCRIPTION = "Synthetic."\n'}
         for name, body in cases.items():
             (root / name).mkdir(parents=True)
-            (root / name / "connector.py").write_text(body)
+            (root / name / "connector.py").write_text(body, encoding="utf-8")
         (root / "old").mkdir()
-        (root / "old" / "connector.md").write_text("---\nkind: odbc\n---\n")
+        (root / "old" / "connector.md").write_text("---\nkind: odbc\n---\n", encoding="utf-8")
         with mock.patch.dict("os.environ", {"LAKE_ODBC": "DRIVER={D};SERVER=s"}):
             errors = {}
             for name in [*cases, "old"]:
@@ -243,7 +243,7 @@ class OdbcTemplate(TempDirs):
         folder = Path(self._tmp) / "my_lake"
         (folder / "datasets").mkdir(parents=True)
         (folder / "connector.py").write_text('KIND = "custom"\nDESCRIPTION = "Synthetic."\n'
-                                             'def list_datasets(connector, login=None):\n    return ["a"]\n')
+                                             'def list_datasets(connector, login=None):\n    return ["a"]\n', encoding="utf-8")
         conn = connectors._load(folder)
         self.assertEqual((conn.name, conn.kind, conn.description), ("my_lake", "custom", "Synthetic."))
         self.assertEqual(conn.module().list_datasets(conn), ["a"])

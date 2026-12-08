@@ -45,7 +45,8 @@ def parse_skill(text: str) -> Skill:
 
 
 def list_skills() -> list[Skill]:
-    skills = [parse_skill(p.read_text()) for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")]
+    skills = [parse_skill(p.read_text(encoding="utf-8")) for p in sorted(config.SKILLS_DIR.glob("*.md"))
+              if not p.name.startswith("_")]
     return [s for s in skills if s.name and s.steps]
 
 

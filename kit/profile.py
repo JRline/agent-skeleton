@@ -110,7 +110,7 @@ def cached(state: Path, name: str) -> dict | None:
     """The profile read within the day, or None. Reads nothing."""
     path = _path(state, name)
     try:
-        prof = json.loads(path.read_text()) if path.is_file() else None
+        prof = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     except (OSError, ValueError):
         return None
     fresh = prof and prof.get("v") == VERSION and time.time() - prof.get("at", 0) <= FRESH_S
@@ -156,7 +156,7 @@ def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> d
         prof["by"] = [c for c in df.columns if c not in ("first_date", "latest_date", "dates")]
         prof["dates"] = df.to_dict("records")
     prof["seconds"] = round(time.monotonic() - started, 2)
-    _path(state, name).write_text(json.dumps(prof, indent=1))
+    _path(state, name).write_text(json.dumps(prof, indent=1), encoding="utf-8")
     return prof
 
 

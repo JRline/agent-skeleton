@@ -39,7 +39,11 @@ runner.STATE_DIR = state_dir
 
 
 def start_broker() -> None:
-    """Sign in and serve queries in this terminal until Ctrl+C (kit/broker.py)."""
+    """Sign in and serve queries in this terminal until Ctrl+C (kit/broker.py). It serves the workspace whose kit.py
+    started it (the folder it prints), whatever the terminal's current folder."""
+    if RUNS_DIR is None:            # `python -m kit broker`: the kit's own sandbox, which no workspace's kit run uses
+        print(f"Note: this broker serves the kit's own folder ({runs_dir().parent}), not a workspace. For a "
+              "workspace, run that workspace's kit.py: python \"<workspace>\\kit.py\" broker", flush=True)
     try:
         broker.serve(state_dir(), runs_dir())
     except KeyboardInterrupt:                  # Ctrl+C at the sign-in prompts: stop quietly, nothing was started
@@ -63,7 +67,8 @@ def new(title: str, skill: str | None = None, request: str = "", need_session: b
     folder = next(f for f in (base, *(base.with_name(f"{base.name}-{n}") for n in range(2, 1000))) if not f.exists())
     folder.mkdir(parents=True)                 # two analyses started in the same second get -2, -3, ...
     script = folder / "analysis.py"
-    script.write_text(scaffold(title, found, request, settle.names_lines(settle.pending(state_dir()))))
+    script.write_text(scaffold(title, found, request, settle.names_lines(settle.pending(state_dir()))),
+                      encoding="utf-8")
     _session.update(state_dir(), stage=3, script=_display(script), state="script written, not checked yet")
     return {"script": str(script), "folder": str(folder)}
 
@@ -109,7 +114,7 @@ def check(script: str) -> dict:
     The plan goes to plan.html beside the script, a page the analyst reads in a browser (steps, with each query's
     SQL and filters folded under it); the chat message only points to it."""
     path = Path(script).resolve()
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     problems = runner.check_script(text) + runner.check_layout(text, _skill_steps(text))
     limit, extract, extract_problems = settle.extract_limit(text)     # a large extract the analyst asked for
     problems += extract_problems
@@ -134,7 +139,7 @@ def check(script: str) -> dict:
     steps = runner.plan(text)
     settle.claim(text, state_dir(), rel)
     code = runner.sha(text)[:6]
-    (path.parent / CHECKED).write_text(json.dumps({"sha": runner.sha(text), "code": code}))
+    (path.parent / CHECKED).write_text(json.dumps({"sha": runner.sha(text), "code": code}), encoding="utf-8")
     plan_file = path.parent / PLAN_FILE
     reused = {s["text"]: r["run"] for s in steps if s["op"] == "run_sql" and s["literal"]
               for r in [runner.reusable(path.parent, s["text"])] if r}
@@ -142,7 +147,8 @@ def check(script: str) -> dict:
             "analysis does: approve it only if you need the detail."] if extract else [])
     plan_file.write_text(pages.plan_page(text, steps, code, rel, big + CHECKLIST + _extra_checks(steps), MARK_APPROVE,
                                          reused, notice=f"Up to {limit:,} rows: {extract}. This plan reads far more "
-                                         "than an analysis; approve it only if you need the detail." if extract else ""))
+                                         "than an analysis; approve it only if you need the detail." if extract else ""),
+                         encoding="utf-8")
     queries = [s for s in steps if s["op"] == "run_sql" and s["text"] not in reused]
     waiting = [c["title"].split(":")[0] for c in runner.split_cells(text)[1:]
                if not runner._written(c["code"]) and c["title"].lower() != "answer"]
@@ -204,8 +210,8 @@ def run(script: str, plan: str | None = None, fresh: bool = False) -> dict:
     cannot start from a check whose plan was never shown."""
     path = Path(script).resolve()
     stamp = path.parent / CHECKED
-    checked = json.loads(stamp.read_text()) if stamp.is_file() else {}
-    if checked.get("sha") != runner.sha(path.read_text()):
+    checked = json.loads(stamp.read_text(encoding="utf-8")) if stamp.is_file() else {}
+    if checked.get("sha") != runner.sha(path.read_text(encoding="utf-8")):
         raise ValueError(f"{_display(path)} has not passed `{COMMAND} check` in its current form. Run the check, "
                          "send the analyst the message it prints, then wait for their reply.")
     if (plan or "").strip().lower() != checked.get("code"):
@@ -216,10 +222,10 @@ def run(script: str, plan: str | None = None, fresh: bool = False) -> dict:
     shared = path.parent / standalone.FILE
     drawn, problems, notes = 0, [], []
     if record.get("answer"):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         title, request = header(text)
         drawn, problems, notes = _write_page(path, record, text)
-        shared.write_text(standalone.build(text, title, request, _display(path), record["run"]))
+        shared.write_text(standalone.build(text, title, request, _display(path), record["run"]), encoding="utf-8")
     else:                       # never leave an older run's answer, or its copy, looking like this one's
         answer_file.unlink(missing_ok=True)
         (path.parent / "answer.xlsx").unlink(missing_ok=True)
@@ -246,11 +252,11 @@ def page(script: str) -> str:
     run_dir = path.parent
     if not (run_dir / "record.json").is_file():
         raise ValueError(f"{_display(path)} has no run yet: `{COMMAND} run` it first.")
-    record = json.loads((run_dir / "record.json").read_text())
+    record = json.loads((run_dir / "record.json").read_text(encoding="utf-8"))
     if not record.get("answer"):
         raise ValueError(f"Run {record['run']} of {_display(path)} gave no answer, so there is no page to draw.")
     ran = run_dir / "history" / f"{record['run']:03d}.py"
-    drawn, problems, notes = _write_page(path, record, (ran if ran.is_file() else path).read_text())
+    drawn, problems, notes = _write_page(path, record, (ran if ran.is_file() else path).read_text(encoding="utf-8"))
     answer_file = run_dir / ANSWER_FILE
     lines = [f"Rebuilt `{_display(answer_file)}` from run {record['run']} "
              f"({drawn} chart{'s' * (drawn != 1)}; nothing was run). {open_hint(answer_file)}"]
@@ -268,7 +274,7 @@ def _write_page(path: Path, record: dict, text: str) -> tuple[int, list[str], li
     title, request = header(text)
     _, notes = excel.write(path.parent, record, title, request, _display(path))
     html, drawn, problems = pages.answer_page(record, path.parent, text, _display(path))
-    (path.parent / ANSWER_FILE).write_text(html)
+    (path.parent / ANSWER_FILE).write_text(html, encoding="utf-8")
     return drawn, problems, notes
 
 

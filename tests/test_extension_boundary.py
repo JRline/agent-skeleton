@@ -18,7 +18,7 @@ class ExtensionBoundary(unittest.TestCase):
             path = config.ROOT / part
             for f in [path] if path.is_file() else path.rglob("*"):
                 if f.suffix in (".py", ".md", ".html") and "__pycache__" not in f.parts:
-                    for n, line in enumerate(f.read_text().splitlines(), 1):
+                    for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
                         if pattern.search(line):
                             found.append(f"{f.relative_to(config.ROOT)}:{n}: {line.strip()}")
         self.assertEqual(found, [], "move these into extensions/connectors/<name>/")

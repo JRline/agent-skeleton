@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from agent import config
@@ -43,7 +44,7 @@ class ScriptTestCase(TempDirs):
 
     def script(self, text: str) -> Path:
         path = Path(api.new("Test analysis")["script"])
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         return path
 
 
@@ -149,7 +150,7 @@ class CheckBeforeRun(ScriptTestCase):
         self.assertIn("/plan.html` (1 query on sample_lake, 1 input file)", out["report"])  # the chat points there
         self.assertIn("file://", out["report"])                                    # a link that opens the browser
         self.assertNotIn("SELECT", out["report"].split("Only when")[0])
-        doc = (path.parent / "plan.html").read_text()                              # what the analyst reads
+        doc = (path.parent / "plan.html").read_text(encoding="utf-8")                              # what the analyst reads
         self.assertEqual(out["file"], str(path.parent.resolve() / "plan.html"))
         self.assertTrue(doc.startswith("<!DOCTYPE html>"))
         self.assertIn("<h1>Plan: RWA by division, FY2025Q3 end vs latest (synthetic data).</h1>", doc)
@@ -171,7 +172,7 @@ class CheckBeforeRun(ScriptTestCase):
     def test_query_built_at_run_time_is_shown_as_its_template(self):
         path = self.script('from kit.script import run_sql\nday = "2025-09-30"\n'
                            'x = run_sql(f"SELECT * FROM usage_limits WHERE as_of_date = \'{day}\'", source="sample_lake")\n')
-        (step,) = runner.plan(path.read_text())
+        (step,) = runner.plan(path.read_text(encoding="utf-8"))
         self.assertEqual((step["literal"], step["source"]), (False, "sample_lake"))
         self.assertIn("{day}", step["text"])
 
@@ -180,7 +181,7 @@ class CheckBeforeRun(ScriptTestCase):
         with self.assertRaises(ValueError):
             api.run(str(path), "abc123")                                          # never checked
         code = api.check(str(path))["code"]
-        path.write_text(GOOD.replace("rose most", "grew most"))
+        path.write_text(GOOD.replace("rose most", "grew most"), encoding="utf-8")
         with self.assertRaises(ValueError):
             api.run(str(path), code)                                              # edited since its check
         code = api.check(str(path))["code"]
@@ -199,12 +200,12 @@ class CheckBeforeRun(ScriptTestCase):
     def test_failed_check_runs_nothing_and_blocks_the_run(self):
         path = self.script(GOOD)
         api.check(str(path))
-        path.write_text(GOOD.replace("AND resource = 'RWA'", ""))
+        path.write_text(GOOD.replace("AND resource = 'RWA'", ""), encoding="utf-8")
         out = api.check(str(path))
         self.assertFalse(out["ok"])
         self.assertIn("resource", out["report"])
         self.assertIn("Nothing ran", out["report"])
-        path.write_text(GOOD)                                                     # back to the checked text
+        path.write_text(GOOD, encoding="utf-8")                                                     # back to the checked text
         with self.assertRaises(ValueError):
             api.run(str(path), runner.sha(GOOD)[:6])                                                    # the failed check cleared it
 
@@ -229,7 +230,7 @@ class RunScript(ScriptTestCase):
         self.assertIn("compare (4 x 3):\n\n| division | q3_end | latest | change |\n|---|---:|---:|---:|", out["report"])
         self.assertIn("| item | value |", out["report"])                                  # a Series, labelled
         self.assertIn("| {top.change} | 1,043 |", out["report"])
-        doc = (path.parent / "answer.html").read_text()                            # what the analyst reads
+        doc = (path.parent / "answer.html").read_text(encoding="utf-8")                            # what the analyst reads
         self.assertIn("<h1>Answer: RWA by division, FY2025Q3 end vs latest (synthetic data).</h1>", doc)
         self.assertIn('<div class="answer">RWA rose most in Retail &amp; Commercial Banking, by 1,043.</div>', doc)
         self.assertIn("<h2>Change by division</h2>", doc)
@@ -242,8 +243,8 @@ class RunScript(ScriptTestCase):
         self.assertIn('<td class="n" data-v="1043">1,043</td>', doc)                 # copies as the number
         self.assertEqual([b["field"] for b in record["answer"]["bindings"]], ["top.division", "top.change"])
         table = path.parent / record["answer"]["tables"]["Change by division"]
-        self.assertIn("q3_end", table.read_text())
-        saved = json.loads((path.parent / "record.json").read_text())
+        self.assertIn("q3_end", table.read_text(encoding="utf-8"))
+        saved = json.loads((path.parent / "record.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["run"], 1)
         self.assertIn("ANSWER", out["report"])
         self.assertIn("top.change", out["report"])
@@ -253,7 +254,7 @@ class RunScript(ScriptTestCase):
         api.run(str(path), api.check(str(path))["code"])
         self.assertTrue((path.parent / "answer.html").is_file())
         self.assertTrue((path.parent / "analysis_standalone.py").is_file())
-        path.write_text(GOOD.replace("{top.change:,.0f}", "{no_such_value}"))        # the answer fails as it runs
+        path.write_text(GOOD.replace("{top.change:,.0f}", "{no_such_value}"), encoding="utf-8")        # the answer fails as it runs
         out = api.run(str(path), api.check(str(path))["code"])
         self.assertNotEqual(out["status"], "answered", out["report"])
         self.assertFalse((path.parent / "answer.html").exists())     # an older run's answer must not pass for this one's
@@ -263,12 +264,12 @@ class RunScript(ScriptTestCase):
         path = self.script(GOOD)
         (path.parent / "page.json").write_text(json.dumps({"charts": [
             {"table": "Change by division", "kind": "barh", "y": "change", "title": "RWA change by division"},
-            {"table": "Change by division", "x": "division", "y": ["q3_end", "latest"], "title": "Both dates"}]}))
+            {"table": "Change by division", "x": "division", "y": ["q3_end", "latest"], "title": "Both dates"}]}), encoding="utf-8")
         out = api.run(str(path), api.check(str(path))["code"])
         self.assertEqual(out["status"], "answered", out["report"])
         self.assertNotIn("charts", out["record"]["answer"])                          # nothing about charts in the run
         self.assertIn("and 2 charts", out["report"])
-        doc = (path.parent / "answer.html").read_text()
+        doc = (path.parent / "answer.html").read_text(encoding="utf-8")
         self.assertEqual(doc.count('<svg class="chart"'), 2)
         self.assertIn("Retail &amp; Commercial Banking · change: 1,043</title>", doc)  # the exact value on hover
         self.assertIn("Data: the table “Change by division” below.", doc)        # the table once, not folded again
@@ -281,12 +282,12 @@ class RunScript(ScriptTestCase):
         path = self.script(GOOD)
         api.run(str(path), api.check(str(path))["code"])
         runs = len(list((path.parent / "history").glob("*.json")))
-        (path.parent / "page.json").write_text('{"charts": [{"table": "Change by division", "kind": "line"}]}')
-        path.write_text(path.read_text() + "\n# edited after the run\n")             # the page uses the run's copy
+        (path.parent / "page.json").write_text('{"charts": [{"table": "Change by division", "kind": "line"}]}', encoding="utf-8")
+        path.write_text(path.read_text(encoding="utf-8") + "\n# edited after the run\n", encoding="utf-8")             # the page uses the run's copy
         said = api.page(str(path))
         self.assertIn("1 chart;", said)
         self.assertEqual(len(list((path.parent / "history").glob("*.json"))), runs)    # no new run
-        doc = (path.parent / "answer.html").read_text()
+        doc = (path.parent / "answer.html").read_text(encoding="utf-8")
         self.assertEqual(doc.count('<svg class="chart"'), 1)
         self.assertNotIn("edited after the run", doc)
         (path.parent / "record.json").unlink()
@@ -301,22 +302,22 @@ class RunScript(ScriptTestCase):
                             ('{"charts": [{"table": "Change by division", "y": "division"}]}', "numbers")]:
             with self.subTest(words):
                 path = self.script(GOOD)
-                (path.parent / "page.json").write_text(spec)
+                (path.parent / "page.json").write_text(spec, encoding="utf-8")
                 out = api.run(str(path), api.check(str(path))["code"])
                 self.assertEqual(out["status"], "answered", out["report"])              # the answer still stands
                 self.assertIn("Charts not drawn", out["report"])
                 self.assertIn(words, out["report"])
-                self.assertNotIn('<svg class="chart"', (path.parent / "answer.html").read_text())
+                self.assertNotIn('<svg class="chart"', (path.parent / "answer.html").read_text(encoding="utf-8"))
 
     def test_each_run_is_kept(self):
         path = self.script(GOOD)
         runner.run(path)
-        path.write_text(GOOD.replace("rose most", "grew most"))
+        path.write_text(GOOD.replace("rose most", "grew most"), encoding="utf-8")
         record = runner.run(path)
         self.assertEqual(record["run"], 2)
         history = path.parent / "history"
         self.assertEqual(sorted(p.name for p in history.iterdir()), ["001.json", "001.py", "002.json", "002.py"])
-        self.assertIn("rose most", (history / "001.py").read_text())
+        self.assertIn("rose most", (history / "001.py").read_text(encoding="utf-8"))
 
     def test_error_names_the_line_and_stops(self):
         path = self.script("from kit.script import answer\n# %% One\nx = 1\n# %% Two\ny = x / 0\n# %% Three\nz = 2\n")
@@ -373,7 +374,7 @@ class Answer(unittest.TestCase):
 class New(ScriptTestCase):
     def test_scaffold_from_skill_passes_the_check(self):
         out = api.new("RWA by division", skill="usage_comparison", request="RWA by division, Q3 end vs latest")
-        text = Path(out["script"]).read_text()
+        text = Path(out["script"]).read_text(encoding="utf-8")
         self.assertIn("# %% Step 1:", text)
         self.assertIn("Skill: usage_comparison", text)
         self.assertEqual(runner.check_script(text), [])
@@ -399,10 +400,10 @@ class Standalone(ScriptTestCase):
         import sys
         path = Path(api.new("By hand", request="RWA change by division")["script"])
         charted = GOOD
-        path.write_text(path.read_text().split("# %% Step 1")[0] + "# %% Step 1" + charted.split("# %% Step 1", 1)[1])
+        path.write_text(path.read_text(encoding="utf-8").split("# %% Step 1")[0] + "# %% Step 1" + charted.split("# %% Step 1", 1)[1], encoding="utf-8")
         out = api.run(str(path), api.check(str(path))["code"])
         self.assertEqual(out["status"], "answered", out["report"])
-        copy = (path.parent / "analysis_standalone.py").read_text()
+        copy = (path.parent / "analysis_standalone.py").read_text(encoding="utf-8")
         self.assertNotIn("from kit", copy)
         self.assertNotIn("from agent", copy)
         self.assertIn("getpass.getpass(", copy)
@@ -465,12 +466,12 @@ class Hosts(TempDirs):
                 for rel in expected + ["kit.py", "AGENTS.md"]:
                     self.assertTrue((root / rel).is_file(), rel)
                 self.assertTrue((root / "runs").is_dir())
-                card = (root / hosts.CARD[host]).read_text()             # the same card for every host
-                self.assertEqual(card, (Path(folder) / hosts.CARD[host]).read_text())
+                card = (root / hosts.CARD[host]).read_text(encoding="utf-8")             # the same card for every host
+                self.assertEqual(card, (Path(folder) / hosts.CARD[host]).read_text(encoding="utf-8"))
                 self.assertIn("kit.py start", card)
                 self.assertFalse(list(root.rglob("workflows")))       # no host-only start: some hosts have none
                 if host == "claude":
-                    skill = (root / ".claude/skills/usage_comparison/SKILL.md").read_text()
+                    skill = (root / ".claude/skills/usage_comparison/SKILL.md").read_text(encoding="utf-8")
                     self.assertIn("kit.py new", skill)
                     self.assertIn("## Steps", skill)
         settings = json.loads(json.dumps(hosts.CLAUDE_SETTINGS))
@@ -491,8 +492,8 @@ class Hosts(TempDirs):
             for name in ("01-role.md", "02-setup.md", "03-script.md", "06-next-steps.md"):
                 self.assertTrue((rules / name).is_file(), name)
             self.assertEqual(sorted(p.name for p in (Path(folder) / ".clinerules").glob("*.md")), ["00-kit.md"])
-            self.assertIn("kit.py status", (rules / "02-setup.md").read_text())
-            self.assertIn("Next steps:", (rules / "06-next-steps.md").read_text())
+            self.assertIn("kit.py status", (rules / "02-setup.md").read_text(encoding="utf-8"))
+            self.assertIn("Next steps:", (rules / "06-next-steps.md").read_text(encoding="utf-8"))
 
     def test_agents_index_lists_every_rule_and_skill_by_path(self):
         import re
@@ -501,7 +502,7 @@ class Hosts(TempDirs):
             with self.subTest(host=host), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 written = {str(Path(p).relative_to(root.resolve())) for p in hosts.init(host, root)}
-                index = (root / "AGENTS.md").read_text()
+                index = (root / "AGENTS.md").read_text(encoding="utf-8")
                 listed = re.findall(r"`([^`]+\.md)`", index)
                 rules_dir = hosts.RULES
                 rules = sorted(p for p in written if p.startswith(rules_dir + "/0") and p != hosts.CARD[host])
@@ -511,15 +512,15 @@ class Hosts(TempDirs):
                     self.assertIn(rel, listed)
                 for rel in listed:
                     self.assertTrue((root / rel).is_file(), rel)
-                refs = re.findall(r"\(`([^`]+/0\d-[a-z-]+\.md)`\)", (root / rules_dir / "03-script.md").read_text())
+                refs = re.findall(r"\(`([^`]+/0\d-[a-z-]+\.md)`\)", (root / rules_dir / "03-script.md").read_text(encoding="utf-8"))
                 self.assertTrue(refs and all((root / r).is_file() for r in refs), refs)
                 if host == "claude":
-                    imports = re.findall(r"^@(\S+)$", (root / "CLAUDE.md").read_text(), re.MULTILINE)
+                    imports = re.findall(r"^@(\S+)$", (root / "CLAUDE.md").read_text(encoding="utf-8"), re.MULTILINE)
                     self.assertEqual(imports, ["AGENTS.md", hosts.CARD[host]])   # the card, not every rule
 
     def test_repo_reading_list_paths_exist(self):
         import re
-        text = (hosts.KIT_ROOT / "AGENTS.md").read_text()
+        text = (hosts.KIT_ROOT / "AGENTS.md").read_text(encoding="utf-8")
         table = text.split("## Documents to read", 1)[1].split("\n## ", 1)[0]
         for path in re.findall(r"`([\w./-]+/[\w./-]+)`", table):
             self.assertTrue((hosts.KIT_ROOT / path).exists(), path)
@@ -533,14 +534,14 @@ class Hosts(TempDirs):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / ".clinerules").mkdir()
-            (root / ".clinerules/02-script.md").write_text("an old rule")        # written by an older kit init
-            (root / ".clinerules/my-team.md").write_text("the analyst's own")
+            (root / ".clinerules/02-script.md").write_text("an old rule", encoding="utf-8")        # written by an older kit init
+            (root / ".clinerules/my-team.md").write_text("the analyst's own", encoding="utf-8")
             hosts.init("cline", root)
             self.assertFalse((root / ".clinerules/02-script.md").exists())
             self.assertTrue((root / ".clinerules/my-team.md").exists())
             manifest = root / hosts.MANIFEST
-            manifest.write_text(json.dumps(json.loads(manifest.read_text()) + ["kit-rules/gone.md"]))
-            (root / "kit-rules/gone.md").write_text("a removed skill")
+            manifest.write_text(json.dumps(json.loads(manifest.read_text(encoding="utf-8")) + ["kit-rules/gone.md"]), encoding="utf-8")
+            (root / "kit-rules/gone.md").write_text("a removed skill", encoding="utf-8")
             hosts.init("cline", root)
             self.assertFalse((root / "kit-rules/gone.md").exists())
             self.assertTrue((root / "kit-rules/03-script.md").exists())
@@ -570,7 +571,7 @@ detail = run_sql(f\"\"\"{second}\"\"\", source="sample_lake")
         built = [s for s in out["plan"] if s.get("template")]
         self.assertEqual(len(built), 1)
         self.assertIn("division = '{top}'", built[0]["template"])
-        doc = (path.parent / "plan.html").read_text()
+        doc = (path.parent / "plan.html").read_text(encoding="utf-8")
         self.assertIn("Query 2 on sample_lake: 10 filters", doc)
         self.assertIn("division = &#x27;{top}&#x27;", doc)
 
@@ -639,7 +640,7 @@ class Names(ScriptTestCase):
         found = self.verdicts("Markets", "Europe", "flash")             # the sample lake's glossary
         self.assertEqual(found["Markets"], ("USE", ["division = Global Markets"]))
         self.assertEqual(found["Europe"], ("USE", ["region_area = EMEA"]))
-        (api.runs_dir().parent / "glossary.md").write_text("# Mine\n\n- the bank book: division = Treasury & ALM\n")
+        (api.runs_dir().parent / "glossary.md").write_text("# Mine\n\n- the bank book: division = Treasury & ALM\n", encoding="utf-8")
         self.assertEqual(self.verdicts("The Bank Book")["The Bank Book"], ("USE", ["division = Treasury & ALM"]))
 
     def test_the_report_says_what_to_do(self):
@@ -658,12 +659,12 @@ class Names(ScriptTestCase):
             root = Path(tmp) / "project"
             hosts.init("cline", root)
             for folder in ("runs", ".kit"):
-                self.assertEqual((root / folder / ".gitignore").read_text().splitlines()[-1], "*")
+                self.assertEqual((root / folder / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
             self.assertFalse((root / ".gitignore").exists())    # the analyst's own project files stay trackable
             if shutil.which("git"):
                 subprocess.run(["git", "init", "-q", str(root)], check=True)
                 (root / "runs" / "x").mkdir()
-                (root / "runs" / "x" / "analysis.py").write_text("x = 1\n")
+                (root / "runs" / "x" / "analysis.py").write_text("x = 1\n", encoding="utf-8")
                 out = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-uall"],
                                      capture_output=True, text=True).stdout
                 self.assertNotIn("runs/", out)
@@ -672,7 +673,7 @@ class Names(ScriptTestCase):
         inside = hosts.KIT_ROOT / "_test_workspace"
         try:
             hosts.init("cline", inside)
-            self.assertEqual((inside / ".gitignore").read_text().splitlines()[-1], "*")
+            self.assertEqual((inside / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
         finally:
             shutil.rmtree(inside, ignore_errors=True)
 
@@ -685,10 +686,10 @@ class Names(ScriptTestCase):
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("cline", folder)
             mine = Path(folder) / "glossary.md"
-            self.assertIn("kit.py find", mine.read_text())
-            mine.write_text("- Markets: division = Global Markets\n")
+            self.assertIn("kit.py find", mine.read_text(encoding="utf-8"))
+            mine.write_text("- Markets: division = Global Markets\n", encoding="utf-8")
             hosts.init("cline", folder)                                # a refresh keeps what the analyst confirmed
-            self.assertEqual(mine.read_text(), "- Markets: division = Global Markets\n")
+            self.assertEqual(mine.read_text(encoding="utf-8"), "- Markets: division = Global Markets\n")
 
     def test_a_query_with_no_rows_is_flagged(self):
         path = self.script(GOOD.replace("GROUP BY as_of_date, division", "AND division = 'Markets'\nGROUP BY as_of_date, division"))
@@ -808,9 +809,9 @@ class Brief(ScriptTestCase):
         self.assertLess(order.index("1. the data dictionary"), order.index("2. then ask the analyst"))
         self.assertIn("Do not search, list or open files in this folder", order)
         root = Path(__file__).parent.parent
-        self.assertIn("Never search, list or open the folder's files", (root / "content/rules/01-role.md").read_text())
+        self.assertIn("Never search, list or open the folder's files", (root / "content/rules/01-role.md").read_text(encoding="utf-8"))
         self.assertIn("Never search, list or open files to find a name",
-                      " ".join((root / "content/card.md").read_text().split()))
+                      " ".join((root / "content/card.md").read_text(encoding="utf-8").split()))
 
     def test_every_lookup_in_the_same_command(self):
         said = api.brief("RWA of FX forwards and loans", lookups=["usage_limits.product=FX forwards,loans",
@@ -839,10 +840,10 @@ class Brief(ScriptTestCase):
         from kit import cli
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("cline", folder)
-            card = (Path(folder) / ".clinerules" / "00-kit.md").read_text()
+            card = (Path(folder) / ".clinerules" / "00-kit.md").read_text(encoding="utf-8")
             self.assertIn("kit.py start", card)
             self.assertLess(len(card) // 4, 1200)                          # loaded every turn: kept short
-            self.assertIn("00-kit.md", (Path(folder) / "AGENTS.md").read_text())
+            self.assertIn("00-kit.md", (Path(folder) / "AGENTS.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("claude", folder)
             self.assertFalse(any(Path(folder).rglob("07-*.md")))         # Claude Code asks less: not needed
@@ -932,7 +933,7 @@ class Session(ScriptTestCase):
         said = api.start(self.REQUEST)
         self.assertIn("is closed. If this conversation already worked on that analysis", said)
         self.assertNotIn("Zorbex", said.split("Names in the request:")[1])
-        script = Path(api.new("Markets")["script"]).read_text()
+        script = Path(api.new("Markets")["script"]).read_text(encoding="utf-8")
         self.assertNotIn("Zorbex", script)                              # the old word never reaches this script
         self.assertIn("Markets → division = Global Markets", script)
 
@@ -941,7 +942,7 @@ class Session(ScriptTestCase):
         out = api.new("RWA by business line")
         self.assertIn("[Workflow 3/5 · Script]", api.card([]))
         self.assertIn("script written, not checked yet", api.card([]))
-        Path(out["script"]).write_text("broken(")
+        Path(out["script"]).write_text("broken(", encoding="utf-8")
         api.check(out["script"])
         self.assertIn("check failed", api.card([]))
 
@@ -956,7 +957,7 @@ class Session(ScriptTestCase):
     def test_an_empty_folder_sets_itself_up_on_the_first_start(self):
         import os, subprocess, sys, tempfile
         with tempfile.TemporaryDirectory() as wf, tempfile.TemporaryDirectory() as folder:
-            rule = hosts.install("cline", wf).read_text()
+            rule = hosts.install("cline", wf).read_text(encoding="utf-8")
             self.assertIn("kit_here.py", rule)
             self.assertIn("has no `kit.py` yet", rule)
             with self.assertRaisesRegex(ValueError, "kit init"):
@@ -1078,7 +1079,7 @@ class RunDeviations(ScriptTestCase):
         out = api.run(str(path), api.check(str(path))["code"])
         self.assertEqual(out["status"], "answered", out["report"])
         self.assertIn("Extracted 11,568 rows.", out["report"])
-        page = (path.parent / "answer.html").read_text()
+        page = (path.parent / "answer.html").read_text(encoding="utf-8")
         self.assertIn("First 200 of 11,568 rows shown", page)
         self.assertIn('<a href="results/answer_1_detail.csv">', page)            # the full table, one click away
 
@@ -1099,7 +1100,7 @@ class RunDeviations(ScriptTestCase):
         out = api.check(str(path))
         self.assertTrue(out["ok"], out["report"])
         self.assertIn("This plan includes a large extract: up to 70,000 rows", out["report"])
-        self.assertIn("Large extract</h2>", (path.parent / "plan.html").read_text())   # first on the plan page
+        self.assertIn("Large extract</h2>", (path.parent / "plan.html").read_text(encoding="utf-8"))   # first on the plan page
         too_big = body.replace('(synthetic data)."""', '(synthetic data).\nLarge extract: up to 2,000,000 rows (all of it)\n"""', 1)
         self.assertIn("ceiling of 1,000,000", api.check(str(self.script(too_big)))["report"])
         self.assertEqual(settle.extract_limit("x = 1")[0], settle.MAX_ROWS)
@@ -1122,7 +1123,7 @@ class RunDeviations(ScriptTestCase):
         self.assertEqual(wb.sheetnames, ["About", "Change by division"])
         self.assertEqual(wb["About"]["A1"].value, "Answer")
         self.assertIsInstance(wb["Change by division"]["B2"].value, (int, float))        # numbers stay numbers
-        self.assertIn('href="answer.xlsx"', (path.parent / "answer.html").read_text())
+        self.assertIn('href="answer.xlsx"', (path.parent / "answer.html").read_text(encoding="utf-8"))
         broken = self.script(GOOD.replace("compare.columns", "compare.nope"))            # a failed run leaves none
         self.assertFalse((broken.parent / "answer.xlsx").exists())
 
@@ -1130,9 +1131,9 @@ class RunDeviations(ScriptTestCase):
         import json as _json
         from kit import profile
         path = api.state_dir() / "profiles" / "usage_limits.json"
-        prof = _json.loads(path.read_text())
+        prof = _json.loads(path.read_text(encoding="utf-8"))
         prof.pop("v")
-        path.write_text(_json.dumps(prof))
+        path.write_text(_json.dumps(prof), encoding="utf-8")
         self.assertIsNone(profile.cached(api.state_dir(), "usage_limits"))              # stale: may lack a count
 
     def test_a_blurry_request_gets_its_real_names_and_no_noise(self):
@@ -1187,12 +1188,12 @@ class Gates(ScriptTestCase):
         settled = doc.replace("→ ? (ASK: SME Loans; Term Loans)", "→ dropped: the analyst meant the division only")
         path = self.with_filter("division = 'Global Markets'", settled)
         self.assertTrue(api.check(str(path))["ok"])
-        self.assertIn("Your words, as the data names them", (path.parent / "plan.html").read_text())
+        self.assertIn("Your words, as the data names them", (path.parent / "plan.html").read_text(encoding="utf-8"))
         self.assertTrue(api.check(str(self.script(GOOD)))["ok"])                     # answered: no longer pending
 
     def test_new_writes_the_words_into_the_script(self):
         api.find(["Markets", "loans"])
-        text = Path(api.new("Words")["script"]).read_text()
+        text = Path(api.new("Words")["script"]).read_text(encoding="utf-8")
         self.assertIn("- Markets → division = Global Markets (glossary)", text)
         self.assertIn("- loans → ? (ASK: ", text)
 
@@ -1222,7 +1223,7 @@ class StepByStep(ScriptTestCase):
     def stage(self, path: Path, step2: bool, answer: bool) -> dict:
         text = (self.STEP1 + (self.STEP2 if step2 else "# %% Step 2: change by division\n# (after step 1's result)\n\n")
                 + ("# %% Answer" + GOOD.split("# %% Answer")[1] if answer else "# %% Answer\n# answer(...)\n"))
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         checked = api.check(str(path))
         self.assertTrue(checked["ok"], checked["report"])
         return {**api.run(str(path), checked["code"]), "check": checked}
@@ -1236,7 +1237,7 @@ class StepByStep(ScriptTestCase):
             first = self.stage(path, step2=False, answer=False)
             self.assertEqual(first["status"], "ran", first["report"])
             self.assertIn("Step 2 waits for their result", first["check"]["report"])                 # the plan says step 2 waits
-            self.assertIn("Not written yet", (path.parent / "plan.html").read_text())
+            self.assertIn("Not written yet", (path.parent / "plan.html").read_text(encoding="utf-8"))
             self.assertIn("STEP BY STEP", first["report"])
             self.assertIn("write Step 2: change by division", first["report"])
             self.assertEqual(len(sent), 1)
@@ -1302,6 +1303,39 @@ class Broker(ScriptTestCase):
                             api.runs_dir())
         self.assertFalse(out["ok"])
 
+    def test_lookups_and_profiles_go_through_the_broker(self):
+        """`kit lookup` and `kit profile` save into .kit/lookups and .kit/profiles: a source that needs a sign-in
+        must reach them through the broker too, but never .kit/ itself, which holds the broker's key."""
+        state = api.state_dir()
+        for sub in broker.CACHES:
+            (state / sub).mkdir(parents=True, exist_ok=True)
+            out = broker.handle({"sql": TWO_DATES, "path": str(state / sub / "q.csv")}, api.runs_dir(), None, state)
+            self.assertTrue(out["ok"], out)
+        out = broker.handle({"sql": TWO_DATES, "path": str(state / "broker.csv")}, api.runs_dir(), None, state)
+        self.assertFalse(out["ok"])
+
+    def test_a_profile_through_a_running_broker(self):
+        from agent import connectors
+        connectors.OVERRIDES["sample_lake"] = {"needs_login": True}
+        self.addCleanup(connectors.OVERRIDES.pop, "sample_lake", None)
+        self.start()
+        text = api.profile("usage_limits", True, False)          # reads again: queries into .kit/profiles
+        self.assertNotIn("needs your sign-in", text)
+        self.assertTrue(any("profiles" in r.get("path", "") for r in self.handled), self.handled)
+
+    def test_an_unreachable_broker_is_explained_in_status(self):
+        import time
+        from agent import connectors
+        connectors.OVERRIDES["sample_lake"] = {"needs_login": True}
+        self.addCleanup(connectors.OVERRIDES.pop, "sample_lake", None)
+        self.start()
+        broker.send(api.state_dir(), {"op": "stop"})
+        time.sleep(0.3)
+        broker.address_file(api.state_dir()).write_text('{"port": 9, "key": "00", "pid": 1}', encoding="utf-8")
+        text = api.status()
+        self.assertIn("NEEDS THE ANALYST", text)
+        self.assertIn("A broker was started but does not answer", text)
+
     def test_no_broker_means_none(self):
         self.assertIsNone(broker.send(api.state_dir(), {"op": "sql"}))
 
@@ -1310,7 +1344,7 @@ class Broker(ScriptTestCase):
         from multiprocessing import AuthenticationError
         from multiprocessing.connection import Client
         self.start()
-        port = _json.loads(broker.address_file(api.state_dir()).read_text())["port"]
+        port = _json.loads(broker.address_file(api.state_dir()).read_text(encoding="utf-8"))["port"]
         with self.assertRaises((AuthenticationError, EOFError, ConnectionError)):
             Client(("127.0.0.1", port), authkey=b"wrong key")
         self.assertEqual(broker.send(api.state_dir(), {"op": "ping"}), {"ok": True})     # still serving
@@ -1365,8 +1399,12 @@ class Status(ScriptTestCase):
         self.assertIn("1. Sign in to sample_lake: done by you in your own terminal", text)
         steps = text.split("IF THE ANALYST PICKS SIGN-IN", 1)[1]                  # the outside-the-chat steps
         self.assertIn("**[Workflow 1/5 · Setup] · Needs you, outside this chat**", steps)
-        self.assertIn(f'`cd "{api.runs_dir().parent}"`', steps)
-        self.assertIn(f"2. Run: `{api.COMMAND} broker`", steps)
+        with mock.patch.object(api, "COMMAND", "python kit.py"):     # as in a workspace
+            steps = api.status().split("IF THE ANALYST PICKS SIGN-IN", 1)[1]
+        kit_py = api.runs_dir().parent / "kit.py"         # the full path: works from any folder, on any drive
+        self.assertIn(f'`python "{kit_py}" broker`', steps)
+        self.assertIn(f'`python "{kit_py}" signin-test`', steps)
+        self.assertNotIn("`cd ", steps)
         self.assertIn("You should see `Broker ready", steps)
         self.assertIn("Never paste your password into this chat.", steps)
         self.start()
@@ -1525,3 +1563,40 @@ class Pages(unittest.TestCase):
         xs = [float(x) for x in re.findall(r'<text x="([\d.]+)" y="[\d.]+" class="ink">', legend)]
         self.assertTrue(all(x + charts.text_width("x" * 24) <= charts.WIDTH for x in xs))   # it wraps instead
         self.assertIn("…ng name 7<title>Series with a fairly long name 7</title>", legend)  # cut in the middle
+
+
+class WindowsAndLocale(unittest.TestCase):
+    """What a Japanese Windows PC needs (none here: faked), so a change on macOS cannot break it unseen."""
+
+    def test_the_script_process_keeps_what_windows_needs(self):
+        with mock.patch.object(runner.os, "name", "nt"), \
+                mock.patch.dict(runner.os.environ, {"SYSTEMROOT": r"C:\Windows", "TEMP": r"C:\T", "SECRET": "x"}):
+            env = runner.child_env()
+        self.assertEqual(env["SYSTEMROOT"], r"C:\Windows")     # without it Python cannot start on Windows
+        self.assertNotIn("SECRET", env)                         # nothing else of the analyst's leaks in
+
+    def test_the_store_stub_is_not_taken_for_python(self):
+        found = {"python": r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\python.exe", "py": r"C:\Windows\py.exe"}
+        with mock.patch.object(hosts.shutil, "which", lambda name: found.get(name)):
+            self.assertEqual(hosts.python_command(), "py")
+
+    def test_kit_files_are_read_as_utf8_whatever_the_locale(self):
+        """Every file the kit reads or writes names its encoding: a Japanese Windows defaults to cp932, and the
+        kit's rules, skills and results are UTF-8 (a Japanese counterparty name, say)."""
+        import ast
+        from pathlib import Path
+        missing = []
+        for path in sorted(Path(hosts.KIT_ROOT).glob("kit/*.py")) + sorted(Path(hosts.KIT_ROOT).glob("agent/*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                        and node.func.attr in ("read_text", "write_text") \
+                        and not any(k.arg == "encoding" for k in node.keywords):
+                    missing.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(missing, [])
+
+    def test_japanese_names_match(self):
+        from kit import names
+        self.assertEqual(names.norm("ベルメア工業"), "ベルメア 工業")            # split where the script changes
+        self.assertEqual(names.norm("ﾍﾞﾙﾒｱ"), "ベルメア")                     # half-width katakana
+        self.assertEqual(names.norm("ＣＩＢ　Ｍａｒｋｅｔｓ"), "cib markets")   # full-width letters and space
+        self.assertEqual(names.norm("Greyfen Power & Co."), "greyfen power and co")

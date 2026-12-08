@@ -21,6 +21,6 @@ def write_samples(inputs_dir: Path) -> list[Path]:
     for name, text in {**SAMPLE_INPUTS, **connectors.sample_inputs()}.items():
         path = inputs_dir / name
         if not path.exists():
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
             written.append(path)
     return written

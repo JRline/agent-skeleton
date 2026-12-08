@@ -151,7 +151,7 @@ def _load(folder: Path) -> Connector:
     for path in sorted((folder / "datasets").glob("*.md")):
         if path.name.startswith("_"):
             continue
-        dmeta, body = parse_front_matter(path.read_text())
+        dmeta, body = parse_front_matter(path.read_text(encoding="utf-8"))
         ds = Dataset(name=dmeta.get("name") or path.stem, connector=name, description=dmeta.get("description", ""),
                      partition_column=dmeta.get("partition_column", ""),
                      required=_required(dmeta.get("required_filters", "")),

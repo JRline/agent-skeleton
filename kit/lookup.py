@@ -66,12 +66,12 @@ def values(dataset: str, column: str, state: Path, refresh: bool = False) -> tup
     folder.mkdir(exist_ok=True)
     stem = f"{dataset}__{levels[-1]}"
     path, meta_path = folder / f"{stem}.csv", folder / f"{stem}.json"
-    meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
     if refresh or meta.get("sql") != sql or time.time() - meta.get("at", 0) > FRESH_S or not path.is_file():
         started = time.monotonic()
         runner.send(sql, path)
         meta = {"sql": sql, "at": time.time(), "source": source, "seconds": round(time.monotonic() - started, 2)}
-        meta_path.write_text(json.dumps(meta))
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
     df = pd.read_csv(path, dtype=str, keep_default_na=False)[levels].drop_duplicates()
     rows = sorted(df.values.tolist())
     return rows, levels, meta

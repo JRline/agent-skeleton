@@ -66,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host", required=True, choices=hosts.HOSTS)
     p.add_argument("folder")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):    # a console or pipe in a legacy code page (cp932 on a Japanese
+        if hasattr(stream, "reconfigure"):      # Windows) cannot show every character: show "?" rather than fail
+            stream.reconfigure(errors="replace")
     try:
         if args.verb == "start":
             print(api.start(args.request, args.names, args.lookup, args.skill, args.profile))
@@ -78,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             script = _short(out["script"])
             print(f"Created {script}\nFill in its cells, then: {api.COMMAND} check {script}\n\n"
                   f"{SCRIPT_RULES}\n\nIts text (no need to open it before editing):\n\n"
-                  f"{Path(out['script']).read_text()}" + api.card([]))
+                  f"{Path(out['script']).read_text(encoding='utf-8')}" + api.card([]))
             return 0
         if args.verb in ("describe", "skills", "status"):
             print(api.describe(args.dataset) if args.verb == "describe" else

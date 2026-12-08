@@ -116,11 +116,13 @@ def serve(state: Path, runs: Path, ask=input, ask_secret=getpass.getpass, stop=l
     with Listener(("127.0.0.1", 0), authkey=key) as listener:
         private_folder(state)
         path = address_file(state)
-        path.write_text(json.dumps({"port": listener.address[1], "key": key.hex(), "pid": os.getpid()}))
+        path.write_text(json.dumps({"port": listener.address[1], "key": key.hex(), "pid": os.getpid()}),
+                        encoding="utf-8")
         path.chmod(0o600)
-        print(f"Broker ready (sources: {', '.join(datalake.needs_login()) or 'none need a login'}). "
+        print(f"Broker ready for {runs.resolve().parent} "
+              f"(sources: {', '.join(datalake.needs_login()) or 'none need a login'}). "
               "Leave this window open; Ctrl+C to stop.", flush=True)
-        worker = threading.Thread(target=_accept_loop, args=(listener, runs, relogin, stop), daemon=True)
+        worker = threading.Thread(target=_accept_loop, args=(listener, runs, relogin, stop, state), daemon=True)
         worker.start()
         try:
             while worker.is_alive():           # short waits: Ctrl+C reaches Python even while the worker is blocked
@@ -131,7 +133,7 @@ def serve(state: Path, runs: Path, ask=input, ask_secret=getpass.getpass, stop=l
             path.unlink(missing_ok=True)
 
 
-def _accept_loop(listener, runs: Path, relogin, stop) -> None:
+def _accept_loop(listener, runs: Path, relogin, stop, state: Path | None = None) -> None:
     """Answer requests one at a time until a stop request (or `stop()` in tests). Runs in a daemon thread, so the
     process ends on Ctrl+C even while this thread waits; one bad connection never ends the broker."""
     while not stop():
@@ -144,20 +146,26 @@ def _accept_loop(listener, runs: Path, relogin, stop) -> None:
                 if request.get("op") == "ping":                  # kit status: is the broker up?
                     conn.send({"ok": True})
                     continue
-                conn.send(handle(request, runs, relogin))
+                conn.send(handle(request, runs, relogin, state))
         except (EOFError, ConnectionError, AuthenticationError) as e:
             print(f"{time.strftime('%H:%M:%S')} ignored a connection: {type(e).__name__}", flush=True)
         except OSError:                                           # the listener was closed: the broker is stopping
             return
 
 
-def handle(request: dict, runs: Path, relogin=None) -> dict:
-    """One query: checked, run on its connector, exported to `path` (which must be a CSV inside runs/). When the
-    source stops accepting the sign-in (a password changed or expired while the broker ran), `relogin` asks the
-    analyst again in the broker's window and the query is tried once more."""
+CACHES = ("lookups", "profiles")      # the kit's folders (in .kit/) for `kit lookup` and `kit profile` results
+
+
+def handle(request: dict, runs: Path, relogin=None, state: Path | None = None) -> dict:
+    """One query: checked, run on its connector, exported to `path`: a CSV inside runs/ (analyses) or inside the
+    lookup and profile caches in `state` (never .kit/ itself, which holds the broker's key). When the source stops
+    accepting the sign-in (a password changed or expired while the broker ran), `relogin` asks the analyst again
+    in the broker's window and the query is tried once more."""
     sql, out = str(request.get("sql", "")), Path(str(request.get("path", ""))).resolve()
-    if runs.resolve() not in out.parents or out.suffix != ".csv":
-        return {"ok": False, "error": "The broker writes results only into the workspace's runs/ folder."}
+    allowed = [runs] + ([state / c for c in CACHES] if state else [])
+    if not any(a.resolve() in out.parents for a in allowed) or out.suffix != ".csv":
+        return {"ok": False, "error": "The broker writes results only into the workspace's runs/ folder and the "
+                                      "kit's lookup and profile caches."}
     try:
         lake = datalake.lake_for(sql)
         started = time.monotonic()
@@ -181,15 +189,20 @@ def handle(request: dict, runs: Path, relogin=None) -> dict:
         return {"ok": False, "error": credentials.scrub(error)}
 
 
+LAST_PROBLEM: list[str] = []   # why the last send found no broker, for `kit status` (empty: none was started)
+
+
 def send(state: Path, request: dict) -> dict | None:
-    """Send one request to the running broker; None when no broker is running."""
+    """Send one request to the running broker; None when no broker is running (the reason in LAST_PROBLEM)."""
+    LAST_PROBLEM.clear()
     path = address_file(state)
     if not path.is_file():
         return None
-    info = json.loads(path.read_text())
     try:
+        info = json.loads(path.read_text(encoding="utf-8"))
         with Client(("127.0.0.1", info["port"]), authkey=bytes.fromhex(info["key"])) as conn:
             conn.send(request)
             return conn.recv()
-    except (ConnectionRefusedError, EOFError, OSError):
+    except (ValueError, KeyError, EOFError, OSError, AuthenticationError) as e:
+        LAST_PROBLEM.append(f"{type(e).__name__}: {e}"[:200])     # OSError covers a refused or blocked connection
         return None
