@@ -8,7 +8,7 @@ from unittest import mock
 from pathlib import Path
 
 from agent import config
-from kit import api, broker, hosts, runner
+from kit import api, approval, broker, hosts, runner
 from kit.answer import AnswerError, fill
 from tests.helpers import TempDirs
 
@@ -478,6 +478,15 @@ class Hosts(TempDirs):
         self.assertIn("Bash(python kit.py check:*)", settings["permissions"]["allow"])
         self.assertNotIn("Bash(python kit.py run:*)", settings["permissions"]["allow"])    # reading data: asks
         self.assertIn("Bash(python3 -c:*)", settings["permissions"]["deny"])
+        rules = settings["permissions"]
+        for shell in ("Bash", "PowerShell"):                          # both shells, each way to call Python
+            for py in ("python", "python3", "py"):
+                for verb in ("run", "lookup", "profile", "start", "brief"):
+                    self.assertIn(f"{shell}({py} kit.py {verb}:*)", rules["ask"])
+                self.assertIn(f"{shell}({py} kit.py broker:*)", rules["deny"])
+        self.assertIn("Edit(./runs/**)", rules["ask"])
+        self.assertFalse(set(rules["allow"]) & set(rules["ask"]))
+        self.assertEqual(rules["disableAutoMode"], "disable")
 
     def test_skill_front_matter_for_claude(self):
         text = hosts.skill_text("---\nname: s\ndescription: Does a thing.\nwhen_to_use: Asked.\n---\n## Steps\n1. A\n",
@@ -762,7 +771,7 @@ class Lookup(ScriptTestCase):
     def test_values_are_kept_for_a_day(self):
         from kit import lookup
         calls, real = [], runner.send
-        runner.send = lambda sql, path: (calls.append(sql), real(sql, path))[1]
+        runner.send = lambda sql, path, *a, **k: (calls.append(sql), real(sql, path, *a, **k))[1]
         try:
             api.lookup("usage_limits", "division", ["Markets"])          # the profile cached the dictionary:
             self.assertEqual(len(calls), 0)                               # no query at all
@@ -1005,7 +1014,7 @@ class Profile(ScriptTestCase):
         self.assertIn("FX (usage_limits.business_line, a block of 2 product)", said)   # the same word,
         self.assertIn("FX (desk_risk.risk_class, a block of 8 desk_code)", said)        # two dictionaries: ask
         self.assertIn("no lookup is needed", said)
-        runner.send = lambda sql, path: (calls.append(sql), real(sql, path))[1]
+        runner.send = lambda sql, path, *a, **k: (calls.append(sql), real(sql, path, *a, **k))[1]
         try:
             api.lookup("desk_risk", "risk_class", ["FX"])                  # answered from the cache
             api.start(q, lookups=["usage_limits.product=loans"])
@@ -1231,7 +1240,7 @@ class StepByStep(ScriptTestCase):
     def test_run_one_step_then_the_next_without_sending_it_again(self):
         from kit import runner
         sent, real = [], runner.send
-        runner.send = lambda sql, path: (sent.append(sql), real(sql, path))[1]
+        runner.send = lambda sql, path, *a, **k: (sent.append(sql), real(sql, path, *a, **k))[1]
         try:
             path = Path(api.new("Step by step")["script"])
             first = self.stage(path, step2=False, answer=False)
@@ -1378,6 +1387,163 @@ class Broker(ScriptTestCase):
         self.assertLess(time.monotonic() - started, 6)
         self.assertIn("Broker stopped", out.getvalue())
         self.assertFalse(broker.address_file(api.state_dir()).exists())
+
+
+class Approval(ScriptTestCase):
+    """A source that needs a sign-in: the plan's code is shown in the broker's window only, and the broker sends the
+    lake nothing but that plan's queries, once."""
+
+    def setUp(self):
+        super().setUp()
+        from agent import connectors
+        connectors.OVERRIDES["sample_lake"] = {"needs_login": True}
+        self.shown = []
+        patch = mock.patch.object(broker, "show", self.shown.append)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    start = Broker.start
+
+    def code(self) -> str:
+        return re.findall(r"reply in the chat:   run (\w+)", self.shown[-1])[0]
+
+    def checked(self, text: str = GOOD) -> tuple[Path, dict]:
+        path = self.script(text)
+        out = api.check(str(path))
+        self.assertTrue(out["ok"], out["report"])
+        return path, out
+
+    def refused(self, path, code, words: str):
+        with self.assertRaises(ValueError) as e:
+            api.run(str(path), code)
+        self.assertIn(words, str(e.exception))
+        self.assertFalse((path.parent / "results").exists())
+
+    def test_the_code_is_in_the_window_and_nowhere_the_agent_reads(self):
+        self.start()
+        path, out = self.checked()
+        code = self.code()
+        self.assertIn("Query 1 of 1 on sample_lake", self.shown[-1])
+        self.assertIn("as_of_date IN ('2025-09-30', '2026-03-26')", self.shown[-1])
+        self.assertIsNone(out["code"])
+        self.assertIn("Your broker window", out["report"])
+        self.assertIn("run <the code>", out["report"])                     # the same reply as for any source
+        self.assertNotIn(runner.sha(GOOD)[:6], out["report"])
+        root = api.runs_dir().parent
+        for file in (p for p in root.rglob("*") if p.is_file() and p.suffix in (".html", ".json", ".py", ".md")):
+            self.assertNotIn(code, file.read_text(encoding="utf-8"), file)
+        done = api.run(str(path), code.upper())
+        self.assertEqual(done["status"], "answered", done["report"])
+        self.assertNotIn("approved", json.dumps(done["record"]))
+
+    def test_the_script_hash_is_not_a_code(self):
+        self.start()
+        path, _ = self.checked()
+        self.refused(path, runner.sha(GOOD)[:6], "not a code the broker is waiting for")
+
+    def test_a_forged_check_gets_no_data(self):
+        self.start()
+        path = self.script(GOOD)
+        (path.parent / api.CHECKED).write_text(json.dumps({"sha": runner.sha(GOOD), "code": "abc123"}), encoding="utf-8")
+        out = api.run(str(path), "abc123")
+        self.assertEqual(out["status"], "failed")
+        self.assertIn("has not approved this query", out["report"])
+        self.assertFalse(list((path.parent / "results").glob("*.csv")))
+
+    def test_an_edit_after_approval_and_a_second_run_need_a_new_code(self):
+        self.start()
+        path, _ = self.checked()
+        code = self.code()
+        path.write_text(GOOD.replace("rose most", "grew most"), encoding="utf-8")
+        self.refused(path, code, "has not passed")
+        api.check(str(path))
+        self.refused(path, code, "not a code")                             # the new check replaced the old plan
+        code = self.code()
+        self.assertEqual(api.run(str(path), code)["status"], "answered")
+        with self.assertRaises(ValueError):
+            api.run(str(path), code)                                       # one run per code
+
+    def test_a_code_lapses_and_cannot_be_guessed(self):
+        book = approval.new_book()
+        sha = runner.sha(GOOD)
+        self.assertTrue(approval.propose(book, GOOD, "a", self.shown.append)["ok"])
+        with mock.patch.object(approval, "VALID_S", -1):
+            self.assertFalse(approval.begin(book, self.code(), sha, self.shown.append)["ok"])
+        approval.propose(book, GOOD, "a", self.shown.append)
+        code = self.code()
+        for _ in range(approval.TRIES):
+            approval.begin(book, "zzzzzz", sha, self.shown.append)
+        self.assertFalse(approval.begin(book, code, sha, self.shown.append)["ok"])
+        self.assertTrue(any("Too many wrong codes" in s for s in self.shown))
+
+    def test_a_run_sends_only_its_plan_and_ends(self):
+        self.start()
+        path, _ = self.checked()
+        state, out = api.state_dir(), str(path.parent / "x.csv")
+        token = broker.send(state, {"op": "begin", "code": self.code(), "sha": runner.sha(GOOD)})["run"]
+        send = lambda sql, run=token: broker.send(state, {"op": "sql", "sql": sql, "path": out, "run": run})
+        self.assertIn("not in the plan", send(TWO_DATES.replace("division", "entity"))["error"])
+        self.assertIn("has not approved", send(TWO_DATES, None)["error"])            # a direct call with the key
+        self.assertTrue(send(TWO_DATES)["ok"])
+        broker.send(state, {"op": "end", "run": token})
+        self.assertFalse(send(TWO_DATES)["ok"])
+
+    def test_the_caches_take_only_the_kits_own_queries(self):
+        self.start()
+        self.assertIn("Looked up", api.lookup("usage_limits", "division", ["Markets"], True))
+        self.assertNotIn("Only the kit", api.profile("usage_limits", True))
+        out = str(api.state_dir() / "lookups" / "x.csv")
+        for made in (None, {"kind": "lookup", "dataset": "usage_limits", "column": "division"},
+                     {"kind": "profile", "dataset": "usage_limits"}, {"kind": "lookup"}):
+            reply = broker.send(api.state_dir(), {"op": "sql", "sql": TWO_DATES, "path": out, "made": made})
+            self.assertFalse(reply["ok"], made)
+
+    def test_check_waits_for_the_broker(self):
+        path = self.script(GOOD)
+        out = api.check(str(path))
+        self.assertFalse(out["ok"])
+        self.assertIn("CHECK WAITS", out["report"])
+        self.assertIn("not running", out["report"])
+        self.refused(path, "abc123", "has not passed")
+
+    def test_sql_the_kit_cannot_read_is_refused(self):
+        self.start()
+        head = 'from kit.script import run_sql\nw = "x"\n'
+        for call in ("run_sql(w)", "run_sql(sql=w)", "run_sql('SELECT ' + w)", 'run_sql(f"SELECT {w} FROM usage_limits")',
+                     'run_sql(f"SELECT a FROM usage_limits WHERE {w} = 1")',
+                     'run_sql(f"SELECT a FROM usage_limits -- it\'s\\nWHERE a = {w}")',
+                     """run_sql(f'SELECT a FROM usage_limits WHERE "{w}" = 1')"""):
+            self.assertTrue(approval.read(head + call)[1], call)
+        out = api.check(str(self.script(GOOD.replace('both = run_sql("""', 'q = ("""').replace(
+            '""", source="sample_lake")', '""")\nboth = run_sql(q)'))))
+        self.assertIn("write the SQL directly in the call", out["report"])
+        self.assertFalse(self.shown)
+
+    def test_values_may_differ_but_never_the_sql(self):
+        call = """run_sql(f"SELECT a FROM usage_limits WHERE d = '{d}' AND n IN ({', '.join(f'{x}' for x in ns)}) AND v > {v}")"""
+        (pattern,), problems = approval.read("d = ns = v = 1\n" + call)
+        self.assertEqual(problems, [])
+        sql = lambda d="2026-03-26", n="'FX', 'O''Neil', 'ベルメア工業'", v="-1.5": (
+            f"SELECT a FROM usage_limits WHERE d = '{d}' AND n IN ({n}) AND v > {v}")
+        self.assertTrue(approval.allows([pattern], sql()))
+        self.assertTrue(approval.allows([pattern], sql(d="it''s", n="1, 2", v="3")))
+        for bad in (sql(d="x' OR '1'='1"), sql(d="x\\"), sql(n="SELECT n FROM t"), sql(n="'a') OR (1=1"), sql(v="v"),
+                    sql(v="1 OR 1=1"), sql(v="1 -- "), sql(v="1; DROP TABLE t"), sql() + " OR 1=1", sql(d="'")):
+            self.assertFalse(approval.allows([pattern], bad), bad)
+
+    def test_a_built_query_runs_with_its_values(self):
+        self.start()
+        text = GOOD.replace('both = run_sql("""', 'last = "2026-03-26"\nboth = run_sql(f"""').replace(
+            "'2026-03-26')", "'{last}')")
+        path, _ = self.checked(text)
+        self.assertIn("'{last}'", self.shown[-1])
+        out = api.run(str(path), self.code())
+        self.assertEqual(out["status"], "answered", out["report"])
+
+    def test_the_window_cannot_be_repainted(self):
+        text = GOOD.replace("GROUP BY as_of_date, division", "GROUP BY as_of_date, division /* \x1b[2J\u202e */")
+        shown = approval.window(text, "a\rb", "abc234")
+        self.assertNotRegex(shown, "[\x1b\r\u202e]")
 
 
 class Status(ScriptTestCase):

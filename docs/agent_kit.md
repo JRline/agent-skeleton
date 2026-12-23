@@ -127,7 +127,8 @@ instructions):
 | `kit/lookup.py` | `kit lookup`: a dimension's real values (dataset file `dimensions:`, optional `dictionary:` view), read by a query the kit writes, kept a day, matched against the analyst's words; analysis SQL may not match names (`runner.fuzzy_problem`) | `connectors`, `datalake.check_required_filters` |
 | `kit/standalone.py` | `analysis_standalone.py` after each answered run: the script's cells with a Setup cell that needs no kit (getpass sign-in, CSV round trip as under the kit) | — |
 | `kit/runner.py` | `plan(script)`: the queries and input files a run would use, read without running it. `run(script)`: static check; SQL pre-check (`check_select`, required filters); isolated `python -I`; query cache; step by step (runs up to the last written step; `reusable` replays a query run within a day from its saved result, `--fresh` re-reads); per-cell record; compact report | `pysandbox`, `datalake`, `tablecache` |
-| `kit/broker.py` | Started by the person once per session: logins held in memory, read-only connections, the 15-minute query limit | `connectors`, `datalake.Lake`, `credentials` |
+| `kit/broker.py` | Started by the person once per session: logins held in memory, read-only connections, the 15-minute query limit. Holds the approvals (`kit/approval.py`): on a source that needs a sign-in it refuses a query outside an approved run, and saves in the lookup and profile caches only queries it builds itself | `connectors`, `datalake.Lake`, `credentials` |
+| `kit/approval.py` | The approval the agent cannot give itself, for sources that need a sign-in. `read(script)`: each query as a pattern the sent SQL must match whole (a literal as written; an f-string with each `{value}` limited to a number or quoted text, so a value cannot carry SQL), and why a query cannot be read in advance. The broker's plans, in memory only: `propose` (shows the queries and a random code in the broker's window), `begin` (uses a code once, for that script version, within 30 minutes; five wrong codes drop every waiting plan), `permitted`, `end` | `runner`, `settle`, `datalake` |
 | `kit/evidence.py` | Checks the answer template: lists what each `{…}` bound to; flags untraced literals | number helpers in `checks.py`, `replay.py` |
 | `kit/guard.py` | `guard(command or edit) -> allow / deny + reason`: no `python` on a script outside `kit run`, no reads of `runs/*/results/` or `inputs/` except through the kit, no edits to `kit/` | — |
 | `kit/content.py` | Loads skills, dataset notes and templates from `content/` | `skills.py` (parser extended for the folder layout) |
@@ -180,7 +181,7 @@ a `.gitignore` of `*` in each: analyses stay in one known place in the project a
 | Rules (every host: the same card from `content/card.md`, the full rules in `kit-rules/*.md` for reference, and `AGENTS.md`) | the card as `.clinerules/00-kit.md` (loaded every turn) | the card as `kit-rules/00-kit.md`, imported by `CLAUDE.md` with `AGENTS.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
 | Skills | printed by `kit start` (works without Cline workflows) | `.claude/skills/<skill>/` (copied as is), and printed by `kit start` | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
 | Hiding data from the agent | `.clineignore` | permission deny rules for `Read(runs/*/results/**)` and similar | content exclusion settings |
-| Fewer approvals | "Execute safe commands" for the verbs that touch no data | allow rules for `status`, `skills`, `describe`, `check`, `new`; `kit run` always asks | tool approval settings |
+| Fewer approvals | "Execute safe commands" for the verbs that touch no data | allow rules for `status`, `skills`, `describe`, `find`, `check`, `new`, `page`; ask rules, in every permission mode, for `run`, `lookup`, `profile`, `start`, `brief` and edits in `runs/` (Bash and PowerShell); auto and bypass modes off | tool approval settings |
 | Guard before an action | rules only, plus your approval | `PreToolUse` hook calling `kit guard` | rules plus approval (hooks where available) |
 | Tools | `kit` CLI in the terminal | `kit` CLI; MCP server over `kit.api` when allowed | the same |
 
@@ -213,15 +214,15 @@ doesn't change for it.
    cache, so the 15-minute queries aren't sent again.
 5. The agent replies with the filled answer from the report.
 
-With Cline, that is about 5 approvals per task. With Claude Code, where `kit run` and `kit describe` can be
-allowed in advance, it drops to the diff approvals alone.
+With Cline, that is about 5 approvals per task. With Claude Code, the verbs that touch no data run without asking;
+reading data and script edits still ask.
 
 ## 8. Where each rule is enforced
 
 | Rule | Enforced by |
 |---|---|
 | Lake read-only, `check_select`, required filters | Runner (before the run) and broker (every query): core |
-| SQL needs approval | The diff approval shows the SQL; the run approval (or allow rule) runs it |
+| SQL needs approval | Source with a sign-in: the broker (`kit/approval.py`), in a window the agent cannot read or type into: core. Source without one: the plan code from `kit check`, which shows that the script is unchanged but which the agent can read, so the host's prompt for `kit run` is the approval |
 | Model code only in the sandbox, no writes | `kit run` is the only way to run the script; `kit guard` in hosts with hooks; your approval in Cline |
 | No arithmetic by the model; numbers trace | Answer numbers are references; `kit/evidence.py` flags literals: core |
 | Credentials in memory only; connections only in `connector.py` | Broker: core |

@@ -17,7 +17,7 @@ analyst's approval, in that order, and the analyst approves only what has passed
 | `kit.py brief "<request>"` (status, every skill and dataset, the glossaries and find in one) | No; with `--lookup`, names only, like `lookup` | Safe without `--lookup`; with it, the analyst approves | With `--lookup`: `Check in this lookup:` the columns and words |
 | `kit.py lookup <dataset> <column> <words>` | Names only: one small query the kit writes (a dimension's distinct values, no amounts) | The analyst approves the command | Before it, one line: `Check in this lookup:` the dataset, the column and the words |
 | An edit to `runs/<folder>/analysis.py` | No | The analyst sees and approves the change | Before the edit, one line starting `Check in this edit:` naming the step it changes and any dates, slice or filter values it sets |
-| `kit.py run` | Yes: sends the queries and reads input files | Only after the analyst replies `run <code>` to the plan message `check` printed. `run` refuses without that code | `plan.html` carries its own checklist. At the command's prompt: the `--plan` code is the one they sent |
+| `kit.py run` | Yes: sends the queries and reads input files | Only after the analyst replies `run <code>` to the plan message `check` printed. `run` refuses without that code. For a source that needs a sign-in, only their broker window shows it | `plan.html` carries its own checklist. At the command's prompt: the `--plan` code is the one they sent |
 
 **Mark every reply.** Its first line says whether it is part of the workflow below or not, so the analyst always
 knows where they are:

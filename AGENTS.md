@@ -49,6 +49,10 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
   with a short chat message pointing to it; `kit run`
   runs only a script whose current text passed `check` (`checked.json`), and only with `--plan <code>`, the code the
   analyst sends back to approve that plan.
+- **For a source that needs a sign-in, the broker holds the approval** (`kit/approval.py`): it reads the queries out of
+  the script itself, shows them in the analyst's window with a random one-time code, and sends the lake only that
+  plan's queries, for one run. Never print, log or write that code anywhere the agent can read, and never add a way
+  to send such a source a query the broker has not matched to a plan (or written itself: lookups and profiles).
 - **The script's layout is enforced.** `kit check` refuses a script that drops the layout `kit new` wrote
   (`runner.check_layout`). Each run that answers writes `analysis_standalone.py` (`kit/standalone.py`), which anyone
   can run without the kit; it asks for the sign-in with getpass.
@@ -88,7 +92,7 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 - Arithmetic is done in SQL or pandas, never by the model. The answer's numbers are references to script variables
   (`kit/answer.py`); a field must pass `field_allowed`.
 - Sign-in lives in memory only, in the broker the analyst starts in their own terminal (`kit/broker.py`). The agent
-  must not start it or see the password. Never write a login to a file, the record, the report or error text.
+  must not start it or see the password or a plan's code. Never write a login to a file, the record, the report or error text.
 - Connections (connection string, URL) are set only in each connector's `connector.py`, never in environment
   variables.
 - No sample connector, dataset or sample data is named in the core (`agent/`, `kit/`, `scripts/`): they are

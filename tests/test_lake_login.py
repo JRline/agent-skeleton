@@ -69,7 +69,12 @@ class BrokerSignIn(TempDirs):
         self.assertIsNone(credentials.login_for(None, "sample_lake"))  # a refused login is not kept
 
     def test_a_rejected_login_while_serving_is_asked_again(self):
-        from kit import api, broker
+        import re
+        import time
+        from kit import api, approval, broker
+        book = approval.new_book()                                      # a run the analyst approved for this query
+        book["runs"]["t"] = {"allowed": [re.escape(SQL.strip())], "at": time.monotonic()}
+        request = {"sql": SQL, "path": str(api.runs_dir() / "r" / "q.csv"), "run": "t"}
         credentials.use(credentials.DEFAULT, "sample_lake", credentials.Login("analyst", "expired"))
         (api.runs_dir() / "r").mkdir(parents=True)
         asked = []
@@ -78,11 +83,10 @@ class BrokerSignIn(TempDirs):
             asked.append(name)
             credentials.use(credentials.DEFAULT, name, credentials.Login("analyst", SECRET))
             return True
-        out = broker.handle({"sql": SQL, "path": str(api.runs_dir() / "r" / "q.csv")}, api.runs_dir(), relogin)
+        out = broker.handle(request, api.runs_dir(), relogin, None, book)
         self.assertTrue(out["ok"], out)
         self.assertEqual(asked, ["sample_lake"])
-        out = broker.handle({"sql": SQL, "path": str(api.runs_dir() / "r" / "q.csv")}, api.runs_dir(),
-                            lambda name: False)
+        out = broker.handle(request, api.runs_dir(), lambda name: False, None, book)
         self.assertTrue(out["ok"], out)                                 # signed in now: not asked again
 
 

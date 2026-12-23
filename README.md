@@ -10,7 +10,8 @@ code.
 - **No arithmetic by the model.** The answer is a template whose numbers are references to script variables.
 - **Isolated runs.** Scripts run in a separate `python -I` process with restricted imports and no file writes.
 - **Sign-in stays with the analyst.** A login broker in the analyst's own terminal holds the password in memory;
-  the agent never sees it.
+  the agent never sees it. For such a source the broker's window also shows each run's queries with a one-time code,
+  and only the queries you approve there reach the lake.
 - **Synthetic data only** in this repository.
 
 ## Contents
@@ -151,6 +152,9 @@ python "C:\Users\<you>\analysis\kit.py" broker
 - Enter your user ID and password **there, never in the chat**. They stay in that window's memory only. A wrong
   password is reported and asked again (three tries).
 - **Leave the window open** while you work. Ctrl+C stops it. Start it again each working session.
+- **You approve each run here.** When a script passes its check, this window shows its queries and a one-time code. If
+  they are what you want, reply `run <code>` in the chat with that code. The agent cannot see it. A code works once,
+  within 30 minutes.
 - If `kit.py status` says "A broker was started but does not answer", its window was closed (start it again) or a
   security tool blocks local connections (127.0.0.1) for Python: the line gives the error.
 - If the sign-in keeps failing with the right password, run `python "<workspace>\kit.py" signin-test` in the same
@@ -168,7 +172,7 @@ recorded by the kit).
 | 1 Setup | Start a chat: "Check the setup" (or ask your question straight away) | Runs `kit.py status` and tells you which data sources are ready, then offers numbered next steps | Every source you need says READY. If not, follow the steps it gives (step 4 above) |
 | 2 Agree the request | Ask in your own words in a **new** chat, e.g. "How has RWA moved since the quarter end?" | Runs `kit.py start`: what your words mean in the data (checked against the cached data dictionaries), the skill that fits, and the dates loaded. Asks you, with numbered choices, about any open name, a relative date ("lately", "last quarter") or a missing measure, period or slice, then sends the whole request back as bullets | Each name and date in the bullets. Reply "agree", or say what to change. It must not guess a period or slice |
 | 3 Script | Approve each edit (shown as a diff) | Writes `runs/<folder>/analysis.py`, one cell per step, and runs `kit.py check` until the checks pass. Then writes **the plan** to `runs/<folder>/plan.html` and sends you a short message with a link to it. Open it in your browser: each step shows what it reads; click a query to unfold its SQL and a table of its filters; then a "Before you approve, check" list and the code | The dates or period, the fiscal year, the slice and the business filters in the filter table. Reply `run <code>` to approve, or say what to change |
-| 4 Run and answer | Reply `run <code>`; approve the `kit.py run ... --plan <code>` command when your tool asks | Runs the checked script, writes **the answer** to `runs/<folder>/answer.html` and sends you its text with a link to the page. The page has the answer, any charts (ask the agent for one: it writes `page.json` and redraws the page without re-running), the result tables (each with a Copy button that pastes into Excel), each step as it ran with its queries folded under it, and a table of where each number comes from (the script variable). `answer.xlsx` beside it holds the same tables for Excel | The numbers come only from the answer and its tables. `answer.html` shows which script variable each number is |
+| 4 Run and answer | Reply `run <code>` (the code is in the plan message, or in your broker window for a source that needs a login); approve the `kit.py run ... --plan <code>` command when your tool asks | Runs the checked script, writes **the answer** to `runs/<folder>/answer.html` and sends you its text with a link to the page. The page has the answer, any charts (ask the agent for one: it writes `page.json` and redraws the page without re-running), the result tables (each with a Copy button that pastes into Excel), each step as it ran with its queries folded under it, and a table of where each number comes from (the script variable). `answer.xlsx` beside it holds the same tables for Excel | The numbers come only from the answer and its tables. `answer.html` shows which script variable each number is |
 | 5 Next steps | Reply with a number, or ask a follow-up | Offers 2 to 5 numbered options: a drill-down, other dates, another breakdown, how a number was made, a new analysis | A follow-up goes back to step 2 on the same script |
 
 - A follow-up on the same analysis (other dates, another breakdown) stays in the same task; a different question
@@ -197,7 +201,7 @@ driver. It asks for your user ID and password itself (the password hidden) and s
 
 | After... | Do this, from the kit's folder with the environment active |
 |---|---|
-| A kit update (new version, skills or datasets) | `python -B -m kit init --host cline <workspace>` for **each** workspace: it rewrites the card, rules and `kit.py`, removes files it no longer uses, and keeps `runs/`, `glossary.md` and rule files of your own |
+| A kit update (new version, skills or datasets) | Restart the broker if it is running (Ctrl+C, then the same command), and run `python -B -m kit init --host cline <workspace>` for **each** workspace: it rewrites the card, rules and `kit.py`, removes files it no longer uses, and keeps `runs/`, `glossary.md` and rule files of your own |
 | Moving or renaming the kit's folder | `kit init` for each workspace, and `kit install --host cline` again if you use the global rule |
 | Rebuilding or moving the Python environment | The same as moving the kit: `kit init` for each workspace, and `kit install` again |
 | A new workspace | Nothing with the global rule: ask your first question there. Otherwise `kit init` |
@@ -216,6 +220,7 @@ Check what changed for you in [CHANGELOG.md](CHANGELOG.md): each entry says what
 | A source shows NEEDS THE KIT'S ADMINISTRATOR | The status line says what is missing (a connector, the pyodbc package, local data): for the kit's administrator |
 | The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly) | Reject it with the reason "only through kit.py", and run `kit init` on the workspace if its rules are old |
 | "has not passed `kit.py check`" or "needs `--plan <code>`" | Normal: the agent checks again and sends you the plan; reply `run <code>` once you have read it |
+| `CHECK WAITS`, or "not a code the broker is waiting for" | The broker is not running, or the code was used, replaced or is over 30 minutes old: start the broker if needed (step 4), let the agent check again and use the new code |
 
 More cases, and the Claude Code setup, are in [docs/deploy_kit.md](docs/deploy_kit.md).
 

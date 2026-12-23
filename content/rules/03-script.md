@@ -26,6 +26,8 @@
    and every query (one SELECT on documented datasets, the required filters) and lists what a run would do.
    - `CHECK FAILED`: fix the cells it names and check again. This is your work, not the analyst's: do not ask
      them to run a script that failed its check, and do not run it.
+   - `CHECK WAITS`: the script is fine, but its source needs a sign-in and the broker is not running. Send the
+     analyst the sign-in steps (`kit.py status` prints them), wait for "signed in", then check again.
    - `CHECK PASSED`: it writes the plan to `plan.html` beside the script, a page for the analyst's
      browser (each step with what it reads; each query's SQL and filters folded under its step; a checklist and a
      plan code) and prints a short message for the analyst
@@ -33,6 +35,10 @@
      written, and stop. Do not copy the plan into the chat, shorten the message or replace it with the run
      command: the analyst reads `plan.html` and approves the queries, not the command. Do not edit `plan.html`.
 4. Run, only after the analyst replies `run <code>`: `python kit.py run runs/<folder>/analysis.py --plan <code>`.
+   For a source that needs a sign-in, only the analyst's broker window shows the code: use the one they type, never
+   guess one or look for it. It works once, within 30 minutes, so every run needs a new check. Such a query must be
+   written directly in the call, `run_sql("""...""")` or `run_sql(f"""... {value} ...""")`, never passed as a
+   variable; each `{value}` is a number, a date or a name, never a column or a condition.
    This is the step that reads data. It refuses without the code of the current check, and it runs only a script
    that passed its check as it is now: after any edit, check again and send the new message (it points to the rewritten `plan.html`), even when
    only one line changed (the analyst approves the query that will run, not your summary of the fix). The report

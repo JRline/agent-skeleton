@@ -102,6 +102,19 @@ def build(name: str, scan: bool = False) -> dict[str, str]:
     return queries
 
 
+def dictionary_sql(ds) -> str:
+    """The query that caches a small dictionary view whole: every path in use, names only."""
+    view, columns = connectors.datasets()[ds.dictionary], list(dict.fromkeys(c for h in ds.dimensions for c in h))
+    where = f" WHERE {view.defaults}" if view.defaults else ""
+    return f"SELECT {', '.join(columns)} FROM {view.name}{where} GROUP BY {', '.join(columns)}"
+
+
+def queries(name: str, scan: bool = False) -> list[str]:
+    """Every query a profile of this dataset may send: the broker accepts no other from `kit profile`."""
+    ds, _ = _dataset(name)
+    return [*build(name, scan).values()] + ([dictionary_sql(ds)] if ds.dictionary and ds.dimensions else [])
+
+
 def _path(state: Path, name: str) -> Path:
     return private_folder(state) / "profiles" / f"{name}.json"
 
@@ -123,17 +136,18 @@ def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> d
     import pandas as pd
     if not refresh and (prof := cached(state, name)) and (not scan or prof.get("scanned") is not None):
         return prof
-    queries = build(name, scan)
+    todo = build(name, scan)
+    made = {"kind": "profile", "dataset": name, "scan": scan}      # the broker writes the queries again from this
     folder = _path(state, name).parent
     folder.mkdir(parents=True, exist_ok=True)
     ds, _ = _dataset(name)
-    scanned = [part for part, sql in queries.items() if f" FROM {ds.name}" in sql + " "]
-    prof = {"v": VERSION, "dataset": name, "at": time.time(), "queries": queries, "levels": {}, "dates": [], "by": [],
+    scanned = [part for part, sql in todo.items() if f" FROM {ds.name}" in sql + " "]
+    prof = {"v": VERSION, "dataset": name, "at": time.time(), "queries": todo, "levels": {}, "dates": [], "by": [],
             "scanned": scanned if scan else None}
     started = time.monotonic()
-    if "levels" in queries:
+    if "levels" in todo:
         out = folder / f"{name}__levels.csv"
-        runner.send(queries["levels"], out)
+        runner.send(todo["levels"], out, made=made)
         df = pd.read_csv(out)                           # one row, or one per split when it scanned: the most
         dims = dict.fromkeys(c for levels in ds.dimensions for c in levels)
         numeric = pd.api.types.is_numeric_dtype                 # counts are numbers; split columns hold names
@@ -142,16 +156,14 @@ def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> d
             prof["paths"] = int(df["paths_in_use"].max())
             if prof["paths"] <= DICT_MAX:             # small: keep the whole dictionary (names only), one query
                 columns = list(dims)
-                view = connectors.datasets()[ds.dictionary]
-                where = f" WHERE {view.defaults}" if view.defaults else ""
-                sql = f"SELECT {', '.join(columns)} FROM {view.name}{where} GROUP BY {', '.join(columns)}"
+                sql = dictionary_sql(ds)
                 datalake.check_required_filters(sql, datalake.required_filters())
-                runner.send(sql, folder / f"{name}__dictionary.csv")
+                runner.send(sql, folder / f"{name}__dictionary.csv", made=made)
                 prof["queries"]["dictionary"] = sql
                 prof["dictionary"] = {"rows": prof["paths"], "columns": columns}
-    if "dates" in queries:
+    if "dates" in todo:
         out = folder / f"{name}__dates.csv"
-        runner.send(queries["dates"], out)
+        runner.send(todo["dates"], out, made=made)
         df = pd.read_csv(out, dtype=str, keep_default_na=False)
         prof["by"] = [c for c in df.columns if c not in ("first_date", "latest_date", "dates")]
         prof["dates"] = df.to_dict("records")

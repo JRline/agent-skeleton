@@ -40,9 +40,10 @@ commands print, one command per stage.
    Offer to remember a confirmed meaning in `glossary.md` (only if they agree).
 3. **Script.** `kit.py new` prints the script and its rules: write every cell in one edit, after one line
    `Check in this edit:` (the step, dates, slice, filter values). Then `kit.py check`. `CHECK FAILED` is your work:
-   fix all of it in one edit, check again. `CHECK PASSED`: send its message as written and stop. Run only after the
-   analyst replies `run <code>`: `kit.py run <script> --plan <code>`. Any later edit needs a new check and approval.
-   When a result decides the next step, run one step at a time; earlier steps replay (never comment them out).
+   fix all of it in one edit, check again. `CHECK PASSED`: send its message as written and stop. Only
+   after their `run <code>`: `kit.py run <script> --plan <code>`. `CHECK WAITS`: pass it on, stop.
+   An edit needs a new check. When a result decides the next step, run one step at a time;
+   earlier steps replay (never comment them out).
    Over 50,000 rows only as a large extract the analyst confirmed (`check` says how).
 4. **Answer.** Send the report's ANSWER message as it is. A chart comes from `page.json` (the run report says how;
    `kit.py page <script>` redraws without running); never draw one yourself. Every number comes from the script:

@@ -330,8 +330,9 @@ def sha(text: str) -> str:
 
 # ---------------------------------------------------------------- running it
 
-def run(script: Path, fresh: bool = False) -> dict:
-    """Check and run one script; keep the record beside it. Returns the record (never raises for the script's
+def run(script: Path, fresh: bool = False, approved: str | None = None) -> dict:
+    """Check and run one script; keep the record beside it. `approved`: the broker's token for this run (kit/approval.py),
+    passed on with each query and kept out of the record. Returns the record (never raises for the script's
     own errors: they are in the record)."""
     script = Path(script).resolve()
     run_dir = script.parent
@@ -347,7 +348,7 @@ def run(script: Path, fresh: bool = False) -> dict:
     if problems:
         record.update(status="refused", problems=problems)
     else:
-        _execute(text, run_dir, n, record)
+        _execute(text, run_dir, n, record, approved)
         _mark_steps(text, run_dir, n, record)
     record["seconds"] = round(time.monotonic() - started, 2)
     _keep(run_dir, n, record)
@@ -372,7 +373,7 @@ def _mark_steps(text: str, run_dir: Path, n: int, record: dict) -> None:
     record["waiting"] = [c["title"] for c in cells[1:] if not _written(c["code"])]
 
 
-def _execute(text: str, run_dir: Path, n: int, record: dict) -> None:
+def _execute(text: str, run_dir: Path, n: int, record: dict, approved: str | None = None) -> None:
     results = run_dir / "results"
     results.mkdir(exist_ok=True)
     job = {"cells": split_cells(text), "inputs": str(config.inputs_dir().resolve()),
@@ -386,7 +387,7 @@ def _execute(text: str, run_dir: Path, n: int, record: dict) -> None:
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 encoding="utf-8", errors="replace", env=child_env())
         try:
-            done = _talk(proc, job, results, n, record)
+            done = _talk(proc, job, results, n, record, approved)
         finally:
             proc.stdin.close()
             proc.wait(timeout=10)
@@ -414,7 +415,7 @@ def child_env() -> dict:
     return {"LANG": "C.UTF-8", **{k: os.environ[k] for k in keep if k in os.environ}}
 
 
-def _talk(proc, job: dict, results: Path, n: int, record: dict) -> dict | None:
+def _talk(proc, job: dict, results: Path, n: int, record: dict, approved: str | None = None) -> dict | None:
     """Serve the child's queries until it reports the end (None if it died first)."""
     proc.stdin.write(json.dumps(job) + "\n")
     proc.stdin.flush()
@@ -423,13 +424,13 @@ def _talk(proc, job: dict, results: Path, n: int, record: dict) -> dict | None:
         if msg.get("op") == "done":
             return msg
         if msg.get("op") == "sql":
-            reply = _query(msg, results, n, len(record["queries"]) + 1, record)
+            reply = _query(msg, results, n, len(record["queries"]) + 1, record, approved)
             proc.stdin.write(json.dumps(reply) + "\n")
             proc.stdin.flush()
     return None
 
 
-def _query(msg: dict, results: Path, n: int, k: int, record: dict) -> dict:
+def _query(msg: dict, results: Path, n: int, k: int, record: dict, approved: str | None = None) -> dict:
     """One run_sql call: checked, run on its connector, saved to results/ and recorded."""
     sql, entry = str(msg["sql"]), {"q": k, "cell": msg["cell"], "sql": msg["sql"], "source": msg.get("source")}
     path = results / f"r{n:03d}_q{k}.csv"
@@ -449,7 +450,7 @@ def _query(msg: dict, results: Path, n: int, k: int, record: dict) -> dict:
             entry["reused_from"] = earlier["run"]
         else:
             entry["sent"] = True          # past the kit's own checks: an error now is the server's
-            cols, rows = send(sql, path)
+            cols, rows = send(sql, path, approved)
         entry.update(ok=True, source=lake.connector.name, path=f"results/{path.name}", rows=rows, columns=cols,
                      seconds=round(time.monotonic() - started, 2), fingerprint=_sha(path))
         reply = {"ok": True, "path": str(path)}
@@ -482,11 +483,12 @@ def reusable(run_dir: Path, sql: str) -> dict | None:
     return None
 
 
-def send(sql: str, path: Path) -> tuple[list[str], int]:
+def send(sql: str, path: Path, approved: str | None = None, made: dict | None = None) -> tuple[list[str], int]:
     """Run one checked SELECT and save it as CSV at `path`: through the broker when one is running (it holds the
-    sign-ins), else directly when the source needs none. Scripts' queries and `kit lookup` both come here."""
+    sign-ins), else directly when the source needs none. Scripts' queries and `kit lookup` both come here. For the
+    broker's approval: `approved` is a script run's token, `made` says which lookup or profile the kit wrote it for."""
     lake = datalake.lake_for(sql)
-    sent = broker.send(STATE_DIR(), {"op": "sql", "sql": sql, "path": str(path)})
+    sent = broker.send(STATE_DIR(), {"op": "sql", "sql": sql, "path": str(path), "run": approved, "made": made})
     if sent is not None:
         if not sent["ok"]:
             raise datalake.LakeError(sent["error"])

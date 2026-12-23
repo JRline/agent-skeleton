@@ -10,6 +10,24 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The analyst approves a run in the broker's window (sources that need a sign-in).** `kit check` printed its plan
+  code where the agent reads it, so the code proved that the script was unchanged, not that a person had approved it.
+  New `kit/approval.py`: `kit check` sends the script to the broker, which reads the queries out of it, shows them in
+  its window with a random one-time code, and keeps the code in memory only. `kit run --plan <code>` uses it once, for
+  that script version, within 30 minutes; five wrong codes drop every waiting plan. The broker then sends only the
+  plan's queries (in an f-string query only the values may differ: numbers, dates, names), and refuses a direct call
+  even with its key. It builds lookup and profile queries again itself, so those caches carry no other SQL. The
+  chat flow is the same in every host: reply `run <code>`. Sources without a sign-in work as before.
+  **What this changes for you:** restart every running broker and run `kit init` again in each workspace. The
+  broker must run before `kit check` on such a source (else `CHECK WAITS`), a re-run needs a new check, and
+  `check` refuses SQL it cannot read in advance (`run_sql(sql)` with a variable). Not tried on a real Windows PC or
+  in the production Cline yet.
+
+- **Claude Code settings ask where the guide said they did.** `kit/hosts.py` had no "ask" rule for `kit run` and
+  covered only Bash. It now asks, in every permission mode, before `run`, `lookup`, `profile`, `start`, `brief` and
+  edits in `runs/`; covers PowerShell and `py`; denies edits to `.kit/`, `.claude/` and `checked.json`; and turns auto
+  and bypass modes off for the workspace. Checked against the published settings documentation, not in a live session.
+
 - **The README is a complete guide.** Eight steps from installing the kit to troubleshooting, with both ways to set up
   a workspace; `docs/deploy_kit.md` says what the global rule holds and when to write it again.
 

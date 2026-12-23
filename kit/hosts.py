@@ -56,17 +56,30 @@ api.COMMAND = {command!r}
 sys.exit(cli.main())
 '''
 
-# Claude Code: the verbs that touch no data run without asking; `kit run` (reads data) and edits to the script ask,
-# as the LangGraph agent asked before each query and code run. Ways round the script are denied outright.
+# Claude Code: the verbs that touch no data run without asking; those that read data, and every edit in runs/, ask in
+# every permission mode (an "ask" rule outranks an allow rule, auto mode and accepting edits). Ways round the script are
+# denied outright. The rules match the command as the agent types it, so they cover each way to call Python in both
+# shells; they catch slips, not intent: the broker's approval (kit/approval.py) is what cannot be talked round.
 SAFE_VERBS = ("status", "skills", "describe", "find", "check", "new", "page")
+DATA_VERBS = ("run", "lookup", "profile", "start", "brief")       # start and brief read data with --lookup/--profile
+SHELLS, PYTHONS = ("Bash", "PowerShell"), ("python", "python3", "py")
+
+
+def _commands(*what: str) -> list[str]:
+    return [f"{shell}({py} {w}:*)" for shell in SHELLS for py in PYTHONS for w in what]
+
+
 CLAUDE_SETTINGS = {
     "permissions": {
-        "allow": [f"Bash({py} kit.py {verb}:*)" for py in ("python", "python3") for verb in SAFE_VERBS],
-        "deny": ["Read(./runs/*/results/**)", "Read(./.kit/**)", "Edit(./kit.py)", "Edit(./kit-rules/**)",
-                 "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)", "Edit(./runs/*/plan.html)",
-                 "Edit(./runs/*/answer.html)", "Bash(sqlite3:*)"]
-                + [f"Bash({py} {what}:*)" for py in ("python", "python3")
-                   for what in ("kit.py broker", "kit.py signin-test", "-c", "runs/")],
+        "allow": _commands(*(f"kit.py {verb}" for verb in SAFE_VERBS)),
+        "ask": _commands(*(f"kit.py {verb}" for verb in DATA_VERBS)) + ["Edit(./runs/**)"],
+        "deny": ["Read(./runs/*/results/**)", "Read(./.kit/**)", "Edit(./.kit/**)", "Edit(./.claude/**)",
+                 "Edit(./kit.py)", "Edit(./kit-rules/**)", "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)",
+                 "Edit(./runs/*/plan.html)", "Edit(./runs/*/answer.html)", "Edit(./runs/*/checked.json)"]
+                + [f"{shell}(sqlite3:*)" for shell in SHELLS]
+                + _commands("kit.py broker", "kit.py signin-test", "-c", "runs/"),
+        "disableAutoMode": "disable",                  # a person approves, not a classifier
+        "disableBypassPermissionsMode": "disable",
     }
 }
 

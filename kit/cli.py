@@ -135,6 +135,8 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT (in full: rule 03-script):
 - Data only through run_sql("SELECT ...", source="<connector>") and read_input("<file>"); source is the connector
   `start` shows beside the dataset, never the dataset. pandas and numpy only, imported in the first Step cell that
   uses them (never in Setup); no files, no other imports, no network.
+- Write each query inside its call, run_sql("...") or run_sql(f"... {value} ..."), never sql = "..." first:
+  the analyst approves it as written. A {value} is a number, a date or a name, never a column or a condition.
 - Filter on the exact names in the docstring's Names lines; never LIKE, ILIKE, regular expressions or LOWER(...).
 - Query at the level the question needs: GROUP BY that level, every required filter, only the dates needed. Over
   50,000 rows only for a large extract the analyst asked for and confirmed: the docstring line

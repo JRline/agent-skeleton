@@ -3,7 +3,9 @@
 A coding agent's terminal cannot (and must not) type a password. So the analyst runs `python kit.py broker` in a
 terminal of their own; it asks for the user ID and password of each source that needs one, holds them in memory
 only, and runs each query `kit run` sends it: checked again here, exported to a file inside the workspace's runs/.
-The agent never sees the password, and the broker never runs code, only SELECT statements.
+The agent never sees the password, and the broker never runs code, only SELECT statements. On a source that needs a
+sign-in it also holds the approval (kit/approval.py): it shows each plan's queries here with a one-time code, and sends
+the lake only the queries of a plan whose code came back. Lookups and profiles it writes itself.
 
 Standard library only: a local socket (127.0.0.1) with a random key in a file only the analyst can read.
 """
@@ -21,7 +23,7 @@ from pathlib import Path
 
 from agent import credentials, datalake
 
-from . import private_folder
+from . import approval, private_folder
 
 
 def address_file(state: Path) -> Path:
@@ -136,6 +138,7 @@ def serve(state: Path, runs: Path, ask=input, ask_secret=getpass.getpass, stop=l
 def _accept_loop(listener, runs: Path, relogin, stop, state: Path | None = None) -> None:
     """Answer requests one at a time until a stop request (or `stop()` in tests). Runs in a daemon thread, so the
     process ends on Ctrl+C even while this thread waits; one bad connection never ends the broker."""
+    book = approval.new_book()                                   # in memory only: a restart forgets every approval
     while not stop():
         try:
             with listener.accept() as conn:
@@ -146,7 +149,7 @@ def _accept_loop(listener, runs: Path, relogin, stop, state: Path | None = None)
                 if request.get("op") == "ping":                  # kit status: is the broker up?
                     conn.send({"ok": True})
                     continue
-                conn.send(handle(request, runs, relogin, state))
+                conn.send(handle(request, runs, relogin, state, book))
         except (EOFError, ConnectionError, AuthenticationError) as e:
             print(f"{time.strftime('%H:%M:%S')} ignored a connection: {type(e).__name__}", flush=True)
         except OSError:                                           # the listener was closed: the broker is stopping
@@ -156,7 +159,42 @@ def _accept_loop(listener, runs: Path, relogin, stop, state: Path | None = None)
 CACHES = ("lookups", "profiles")      # the kit's folders (in .kit/) for `kit lookup` and `kit profile` results
 
 
-def handle(request: dict, runs: Path, relogin=None, state: Path | None = None) -> dict:
+def show(text: str) -> None:
+    print(text, flush=True)
+
+
+def written_by_kit(request: dict) -> bool:
+    """Whether a lookup or profile query is the one the kit writes for that dataset (built again here), so the caches
+    cannot carry any other SQL past the analyst's approval."""
+    from . import lookup, profile              # they import runner, which imports this module
+    made = request.get("made") or {}
+    try:
+        if made.get("kind") == "lookup":
+            return request["sql"] == lookup.build(made["dataset"], made["column"])[0]
+        if made.get("kind") == "profile":
+            return request["sql"] in profile.queries(made["dataset"], bool(made.get("scan")))
+    except (KeyError, ValueError, datalake.LakeError):
+        pass
+    return False
+
+
+def handle(request: dict, runs: Path, relogin=None, state: Path | None = None, book: dict | None = None) -> dict:
+    """One request: a plan to show (`plan`), a code to use (`begin`), a run that ended (`end`), or a query. `book`
+    holds the approvals; without one, no query on a source that needs a sign-in is approved."""
+    op, book = request.get("op"), book if book is not None else approval.new_book()
+    if op == "plan":
+        return approval.propose(book, str(request.get("text", "")), str(request.get("script", "")), show)
+    if op == "begin":
+        return approval.begin(book, str(request.get("code", "")), str(request.get("sha", "")), show)
+    if op == "end":
+        return approval.end(book, request.get("run"))
+    try:
+        return _query(request, runs, relogin, state, book)
+    finally:
+        approval.touch(book, request.get("run"))
+
+
+def _query(request: dict, runs: Path, relogin, state: Path | None, book: dict) -> dict:
     """One query: checked, run on its connector, exported to `path`: a CSV inside runs/ (analyses) or inside the
     lookup and profile caches in `state` (never .kit/ itself, which holds the broker's key). When the source stops
     accepting the sign-in (a password changed or expired while the broker ran), `relogin` asks the analyst again
@@ -168,6 +206,15 @@ def handle(request: dict, runs: Path, relogin=None, state: Path | None = None) -
                                       "kit's lookup and profile caches."}
     try:
         lake = datalake.lake_for(sql)
+        if lake.connector.needs_login:
+            if runs.resolve() in out.parents:
+                problem = approval.permitted(book, request.get("run"), sql)
+            else:
+                problem = None if written_by_kit(request) else ("Only the kit's own lookup and profile queries may be "
+                                                                "saved in its caches.")
+            if problem:
+                print(f"{time.strftime('%H:%M:%S')} refused a query that was not approved.", flush=True)
+                return {"ok": False, "error": problem}
         started = time.monotonic()
         try:
             cols, rows = lake.export(sql, out)
