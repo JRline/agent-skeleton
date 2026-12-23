@@ -95,6 +95,10 @@ It writes a global Cline rule, `analysis-kit.md`, in Cline's global rules folder
 folder given with `--to`). In any folder without `kit.py`, the analyst's first question then makes the agent set the
 folder up (what `kit init` writes) and start the analysis, in one approval. A global rule applies to every Cline
 task on the machine: use it where that Cline is for analysis. Later updates still need `kit init` on the folder.
+The rule holds absolute paths (the kit's `kit_here.py` and the environment's Python, as they were at `kit install`):
+run `kit install` again after moving the kit or rebuilding the environment; `kit init` never rewrites it. If the
+agent ignores it, check that `analysis-kit.md` is listed and on under the global rules in Cline's rules popover; if
+Cline reads its global rules from another folder, give that folder with `--to`. Delete the file to remove it.
 Claude Code has no such folder the kit writes to: run `kit init --host claude` per folder.
 
 For Cline, it writes:

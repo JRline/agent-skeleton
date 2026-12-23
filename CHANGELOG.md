@@ -10,6 +10,9 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The README is a complete guide.** Eight steps from installing the kit to troubleshooting, with both ways to set up
+  a workspace; `docs/deploy_kit.md` says what the global rule holds and when to write it again.
+
 - **The broker serves lookups and profiles, and works from any folder.** `kit/broker.py` refused every
   `kit lookup`, `kit profile` and `start --lookup/--profile` query, because those save into `.kit/lookups/` and
   `.kit/profiles/`, not `runs/`. On a source that needs a login (production), names could never be looked up. It now
