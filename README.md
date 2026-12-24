@@ -223,6 +223,7 @@ Check what changed for you in [CHANGELOG.md](CHANGELOG.md): each entry says what
 | A source shows NEEDS THE KIT'S ADMINISTRATOR | The status line says what is missing (a connector, the pyodbc package, local data): for the kit's administrator |
 | The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly) | Reject it with the reason "only through kit.py", and run `kit init` on the workspace if its rules are old |
 | "has not passed `kit.py check`" or "needs `--plan <code>`" | Normal: the agent checks again and sends you the plan; reply `run <code>` once you have read it |
+| No run code anywhere | Without a login: it is on the `To approve` line in the chat and at the end of `plan.html`. With a login: only in your broker window, under `APPROVE A RUN?`. If that window shows none, press Ctrl+C in it, start the broker again (step 4) and tell the agent "signed in" |
 | `CHECK WAITS`, or "not a code the broker is waiting for" | The broker is not running, or the code was used, replaced or is over 30 minutes old: start the broker if needed (step 4), let the agent check again and use the new code |
 
 More cases, and the Claude Code setup, are in [docs/deploy_kit.md](docs/deploy_kit.md).

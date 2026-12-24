@@ -151,13 +151,17 @@ answer("""RWA changed by {total:,.0f} (JPY m), most in {top.business_line} ({top
 | It says | Do this |
 |---|---|
 | `CHECK FAILED` | Your work, not the analyst's: fix every problem listed in one edit, then check again. If a name is open, go back to stage 2 |
-| `CHECK WAITS` | The sign-in is missing: send its steps (form below), wait for "signed in", then check again |
-| `CHECK PASSED` | Send the message between the dashed lines **exactly as written, as your whole reply**, and stop. Add no summary and no options. The code in it is for the analyst to send back: only their reply approves the run |
+| `CHECK WAITS` | The analyst's sign-in window is closed or out of date, so nobody can see a code: send the steps it prints as written, wait for "signed in", then check again |
+| `CHECK PASSED` | Send the message between the dashed lines **exactly as written, as your whole reply**, and stop. Add no summary and no options. It must hold the `To approve` line, **with its code if there is one**: the analyst may not see command output, and without that line they cannot go on. Only their reply approves the run |
 
 **Run.** Only when the analyst replies `run <code>`: `python kit.py run <script> --plan <code>`, with the code they
 typed. For a source with a sign-in, only their sign-in window shows the code; it works once, within 30 minutes, so
 every run needs a new check. Any other reply is feedback: change the script and check again. Any edit, even one line,
 needs a new check and a new `run <code>`.
+- **The analyst sees no code:** run `check` again and send its new message whole. Showing them a code that `check` printed
+  is right; using it before they reply is not. For a source with a sign-in, `check` prints no code: the newest one is at
+  the bottom of their sign-in window. If that shows none, send the sign-in steps from `python kit.py status`, with
+  "close the old window first", then check again.
 - **Error in the report:** fix that cell, check, send the new plan message, wait for the code. After three failed runs
   on the same problem, stop: quote the error line and offer a changed approach, a narrower request or the kit's
   administrator.

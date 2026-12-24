@@ -147,13 +147,23 @@ def _accept_loop(listener, runs: Path, relogin, stop, state: Path | None = None)
                     conn.send({"ok": True})
                     return
                 if request.get("op") == "ping":                  # kit status: is the broker up?
-                    conn.send({"ok": True})
+                    conn.send({"ok": True, "approvals": APPROVALS})
                     continue
                 conn.send(handle(request, runs, relogin, state, book))
         except (EOFError, ConnectionError, AuthenticationError) as e:
             print(f"{time.strftime('%H:%M:%S')} ignored a connection: {type(e).__name__}", flush=True)
         except OSError:                                           # the listener was closed: the broker is stopping
             return
+
+
+APPROVALS = 1          # in the ping reply: this broker shows plans and codes. A broker started before that has none
+
+
+def state_of(state: Path) -> str:
+    """"off", "old" (started before the kit was updated: it signs in and sends queries, but shows no codes, so no run
+    could ever be approved) or "on"."""
+    reply = send(state, {"op": "ping"})
+    return "off" if reply is None else "on" if reply.get("approvals") == APPROVALS else "old"
 
 
 CACHES = ("lookups", "profiles")      # the kit's folders (in .kit/) for `kit lookup` and `kit profile` results

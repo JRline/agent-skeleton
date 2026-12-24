@@ -10,6 +10,13 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **No more dead end without a run code.** A broker left open while the kit was updated still said READY but could show
+  no code, so no run could be approved, and `check` gave an unrelated error. `kit status` now names it and gives the
+  restart steps, and `kit check` prints the steps itself whenever it waits for the broker (`kit/broker.py` `state_of`,
+  `kit/status.py`, `kit/api.py`). The plan message ends with a `To approve` line: the code, or, for a source with a
+  sign-in, where to find it (the broker's window, by design). The rule tells the agent to keep that line and what to
+  do when the analyst sees no code.
+  **What this changes for you:** restart every running broker, and run `kit init` again in each workspace.
 - **The workspace rule is complete by itself.** Analysts' Cline loads rules only (no `AGENTS.md`, skills or
   workflows), and the short card sent it to other files for the steps. `content/card.md` (`.clinerules/00-kit.md` in a
   workspace) now holds the whole procedure: every command, the stages with their message forms, a tested example

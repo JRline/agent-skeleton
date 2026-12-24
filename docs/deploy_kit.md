@@ -106,7 +106,7 @@ For Cline, it writes:
 | File | What it is for |
 |---|---|
 | `kit.py` | The launcher the agent calls (`python kit.py start / new / check / run`). It points to the kit's folder and its interpreter: don't edit it, run `kit init` again instead. |
-| `.clinerules/00-kit.md` | The working rule, complete in one file (about 3,500 tokens, loaded every turn): the first command, every command and when to use it, the five stages step by step with the message forms, an example script, what to do for each result of `check` and `run`, and what the agent must never do. It needs no other file, workflow or skill feature. The commands print the rest (datasets, names, dates, the skill's steps). The same text serves every host. |
+| `.clinerules/00-kit.md` | The working rule, complete in one file (about 3,600 tokens, loaded every turn): the first command, every command and when to use it, the five stages step by step with the message forms, an example script, what to do for each result of `check` and `run`, and what the agent must never do. It needs no other file, workflow or skill feature. The commands print the rest (datasets, names, dates, the skill's steps). The same text serves every host. |
 | `kit-rules/01-role.md` … `06-next-steps.md` | Longer background on each stage, for people and rare cases. Not loaded, and no step depends on it. |
 | `glossary.md` | Your own words for things in the data (`- Markets: division = Global Markets`). The agent adds a line only after you confirm a meaning; `kit init` never overwrites it. |
 | `AGENTS.md` | The index: the card, every rule file by its exact path, and the commands. Rules refer to each other by path too. |
@@ -289,7 +289,8 @@ rewrites it; a failed run removes it, so it always matches the latest answer.
 | "kit run: … needs `--plan <code>`" | The agent tried to run without your reply to the plan. It should send you the plan message; ask it to if it doesn't. |
 | `CHECK WAITS` … the broker's window, which is not running | Start the broker (step 7), tell the agent "signed in", and it checks again. |
 | "this is not a code the broker is waiting for" | The code was used, is older than 30 minutes, was replaced by a newer check, or the broker was restarted. The agent checks again; reply with the new code in the window. |
-| "The broker did not accept this plan" after a kit update | The broker still runs the old version: Ctrl+C in its window, then start it again. |
+| No run code anywhere after the check | A source without a login: the code is on the `To approve` line in the chat and at the end of `plan.html`; tell the agent "I see no code" and it checks again. A source that needs a login: the code is only in your broker window, under `APPROVE A RUN?`. If that window shows none, it is an old one: Ctrl+C in it, start the broker again (step 7), tell the agent "signed in". |
+| "The broker was started before the kit was updated" | It cannot show codes: Ctrl+C in its window, then start it again. |
 | "This query is not in the plan the analyst approved" | A value in the query was not a number, a date or a name when it ran. Nothing was sent; the agent rewrites the query and checks again. |
 | The answer has numbers that are not in the report's ANSWER | Ask the agent to reply with the ANSWER text only (rule `04-evidence.md`). |
 | The kit's folder was moved or renamed | Run `kit init` again from the new location: `kit.py` stores the old path. |

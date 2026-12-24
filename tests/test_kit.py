@@ -860,7 +860,7 @@ class Brief(ScriptTestCase):
             hosts.init("cline", folder)
             card = (Path(folder) / ".clinerules" / "00-kit.md").read_text(encoding="utf-8")
             self.assertIn("kit.py start", card)
-            self.assertLess(len(card) // 4, 3500)       # complete, yet loaded every turn: grow it with care
+            self.assertLess(len(card) // 4, 3800)       # complete, yet loaded every turn: grow it with care
             self.assertIn("00-kit.md", (Path(folder) / "AGENTS.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("claude", folder)
@@ -1365,7 +1365,7 @@ class Broker(ScriptTestCase):
         port = _json.loads(broker.address_file(api.state_dir()).read_text(encoding="utf-8"))["port"]
         with self.assertRaises((AuthenticationError, EOFError, ConnectionError)):
             Client(("127.0.0.1", port), authkey=b"wrong key")
-        self.assertEqual(broker.send(api.state_dir(), {"op": "ping"}), {"ok": True})     # still serving
+        self.assertEqual(broker.send(api.state_dir(), {"op": "ping"}), {"ok": True, "approvals": broker.APPROVALS})     # still serving
 
     def test_ctrl_c_stops_it_even_during_a_long_query(self):
         """The wait for Ctrl+C is in the main thread, apart from accept() and the query (which may block in a
@@ -1436,7 +1436,7 @@ class Approval(ScriptTestCase):
         self.assertIn("as_of_date IN ('2025-09-30', '2026-03-26')", self.shown[-1])
         self.assertIsNone(out["code"])
         self.assertIn("Your broker window", out["report"])
-        self.assertIn("run <the code>", out["report"])                     # the same reply as for any source
+        self.assertIn("**To approve:** The code is not in this chat.", out["report"])   # and where it is instead
         self.assertNotIn(runner.sha(GOOD)[:6], out["report"])
         root = api.runs_dir().parent
         for file in (p for p in root.rglob("*") if p.is_file() and p.suffix in (".html", ".json", ".py", ".md")):
@@ -1444,6 +1444,20 @@ class Approval(ScriptTestCase):
         done = api.run(str(path), code.upper())
         self.assertEqual(done["status"], "answered", done["report"])
         self.assertNotIn("approved", json.dumps(done["record"]))
+
+    def test_a_broker_from_before_the_update_is_named_with_the_way_out(self):
+        """It answers pings and serves queries but knows no plans, so no code would ever appear: the setup must not say
+        READY, and the check must say what to do."""
+        with mock.patch.object(broker, "send", lambda state, request: {"ok": True} if request["op"] == "ping" else
+                               {"ok": False, "error": "writes results only"}):
+            out = api.check(str(self.script(GOOD)))
+            said = api.status()
+        self.assertFalse(out["ok"])
+        for text in (out["report"], said):
+            self.assertIn("started before the kit was updated", text)
+            self.assertIn("press Ctrl+C in its window", text)
+            self.assertIn("broker`", text)                                   # the command that starts the new one
+        self.assertIn("CHECK WAITS", out["report"])
 
     def test_the_script_hash_is_not_a_code(self):
         self.start()

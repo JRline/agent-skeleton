@@ -133,7 +133,7 @@ instructions):
 | `kit/guard.py` | `guard(command or edit) -> allow / deny + reason`: no `python` on a script outside `kit run`, no reads of `runs/*/results/` or `inputs/` except through the kit, no edits to `kit/` | — |
 | `kit/content.py` | Loads skills, dataset notes and templates from `content/` | `skills.py` (parser extended for the folder layout) |
 | `kit/status.py` | `status`: each data source's state (READY, needs the analyst's sign-in, needs the administrator) from settings and local files only, recent analyses, and the numbered next steps the agent offers | `connectors`, `skills` |
-| `kit/api.py` | One function per verb: `status`, `new`, `check` (the checks, `plan.html` for the analyst (`kit/pages.py`) and a short message pointing to it, with a plan code; records the script's fingerprint), `run` (only a script whose current version passed `check`, with that check's plan code; writes `answer.html`), `page` (redraws `answer.html` from the last run's record and `page.json`; runs nothing), `describe`, `grade`, `guard`, `init` | — |
+| `kit/api.py` | One function per verb: `status`, `new`, `check` (the checks, `plan.html` for the analyst (`kit/pages.py`) and a short message pointing to it, with the plan code or, for a source with a sign-in, where to find it; records the script's fingerprint), `run` (only a script whose current version passed `check`, with that check's plan code; writes `answer.html`), `page` (redraws `answer.html` from the last run's record and `page.json`; runs nothing), `describe`, `grade`, `guard`, `init` | — |
 | `kit/cli.py` | `kit <verb>`: argument parsing over `api`, printing plain text | — |
 
 Each run's record sits next to its script:

@@ -20,7 +20,7 @@ from .runner import markdown_table
 READY, ANALYST, ADMIN = "ready", "needs the analyst", "needs the kit's administrator"
 
 
-def source_state(conn, broker_up: bool) -> tuple[str, str]:
+def source_state(conn, broker_is: str) -> tuple[str, str]:
     """(state, what to say) for one connector, from its settings and local files only."""
     if conn.kind == "odbc" and importlib.util.find_spec("pyodbc") is None:
         return ADMIN, "the pyodbc package is not installed in the kit's Python"
@@ -29,7 +29,10 @@ def source_state(conn, broker_up: bool) -> tuple[str, str]:
         missing = [d for d in conn.datasets if not (data / f"{d}.csv").is_file()]
         if missing:
             return ADMIN, f"no local data for {', '.join(missing)} (run scripts/setup_local.py in the kit)"
-    if conn.needs_login and not broker_up:
+    if conn.needs_login and broker_is == "old":
+        return ANALYST, ("the broker was started before the kit was updated, so it cannot show the code that approves a "
+                         "run: it must be restarted")
+    if conn.needs_login and broker_is == "off":
         return ANALYST, "needs your sign-in: the broker is not running"
     if conn.needs_login:
         return READY, "signed in through the broker"
@@ -54,8 +57,8 @@ def recent_analyses(runs: Path, n: int = 3) -> list[tuple[str, str]]:
 def report(runs: Path, state: Path, command: str) -> str:
     """The status text the agent reads and relays: facts first, then the setup verdict and the options."""
     conns = connectors.enabled()
-    broker_up = broker.send(state, {"op": "ping"}) is not None
-    states = {name: source_state(c, broker_up) for name, c in conns.items()}
+    broker_is = broker.state_of(state)
+    states = {name: source_state(c, broker_is) for name, c in conns.items()}
     skills = list_skills()
     inputs = sorted(p.name for p in config.inputs_dir().glob("*") if p.is_file()) if config.inputs_dir().is_dir() else []
     recent = recent_analyses(runs)
@@ -90,11 +93,11 @@ def report(runs: Path, state: Path, command: str) -> str:
                                                                command), 1)]
     if needs_sign_in:
         lines += ["", "IF THE ANALYST PICKS SIGN-IN, SEND THEM THIS AS WRITTEN (between the lines), then wait:",
-                  "-" * 40, *sign_in_steps(needs_sign_in, runs.parent, command), "-" * 40]
+                  "-" * 40, *sign_in_steps(needs_sign_in, runs.parent, command, broker_is == "old"), "-" * 40]
     return "\n".join(lines)
 
 
-def sign_in_steps(sources: list[str], workspace: Path, command: str) -> list[str]:
+def sign_in_steps(sources: list[str], workspace: Path, command: str, restart: bool = False) -> list[str]:
     """The sign-in, as steps the analyst follows outside the chat: the agent never runs the broker or sees the
     password, so the steps say where to type, what to type, what they should see and what to tell the agent.
     The command names the workspace's kit.py by its full path: a terminal opens in the user's home or the Python
@@ -104,6 +107,8 @@ def sign_in_steps(sources: list[str], workspace: Path, command: str) -> list[str
     return ["**[Workflow 1/5 · Setup] · Needs you, outside this chat**", "",
             "Do this in **your own terminal**: a new terminal window, or a VS Code terminal you open yourself "
             "(Terminal > New Terminal), not the one I use.",
+            *(["First stop the broker that is open: press Ctrl+C in its window. It was started before the kit was "
+               "updated and cannot show the code that approves a run."] if restart else []),
             f"1. Run this (it works from any folder: it names this workspace's kit.py in full): `{full} broker`",
             f"2. Enter your user ID and password for {', '.join(sources)} when it asks (the password does not show "
             f"as you type). You should see `Broker ready for {workspace} (sources: ...)`.",

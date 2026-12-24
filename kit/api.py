@@ -13,7 +13,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
-from agent import config, connectors
+from agent import config, connectors, datalake
 from agent.skills import get_skill, list_skills
 
 from . import private_folder
@@ -145,7 +145,8 @@ def check(script: str) -> dict:
     if windowed and (refused := _propose(text, rel)):
         (path.parent / CHECKED).unlink(missing_ok=True)
         _session.update(state_dir(), stage=3, script=rel, state="check waits for the broker: then check again")
-        return {"ok": False, "problems": [refused], "report": f"CHECK WAITS: {rel}. Nothing ran.\n  ! {refused}"}
+        return {"ok": False, "problems": [refused], "report": f"CHECK WAITS: {rel}. Nothing ran.\n  ! {refused}"
+                + _broker_steps()}
     steps = runner.plan(text)
     settle.claim(text, state_dir(), rel)
     code = None if windowed else runner.sha(text)[:6]        # the broker's code is never known here
@@ -178,9 +179,10 @@ def check(script: str) -> dict:
              + f"). {open_hint(plan_file)} Each step shows what it reads; "
              "click a query to see its SQL and filters. Check them and the list at the end.", "",
              *([f"This plan includes a large extract: up to {limit:,} rows ({extract}).", ""] if extract else []),
-             (f"Reply `run {code}` to run it, or tell me what to change." if code else
-              "**Your broker window** (where you signed in) now shows the same queries and a one-time code. If they are "
-              "what you want, reply `run <the code>`, or tell me what to change."), RULE,
+             (f"**To approve:** Reply `run {code}` to run it, or tell me what to change." if code else
+              "**To approve:** The code is not in this chat. Your broker window (the terminal where you signed in) now shows "
+              "`APPROVE A RUN?`, the same queries and a one-time code. If they are what you want, reply `run` and that "
+              "code, or tell me what to change. If the window shows no code, tell me."), RULE,
              (f"Only when the analyst replies `run {code}`: {COMMAND} run {rel} --plan {code}" if code else
               f"Only when the analyst replies `run <code>`: {COMMAND} run {rel} --plan <code>, with the code they sent. "
               "Only their broker window shows it: never guess one, or look for it in files or the terminal. It works "
@@ -191,16 +193,29 @@ def check(script: str) -> dict:
     return {"ok": True, "plan": steps, "code": code, "file": str(plan_file), "report": "\n".join(lines)}
 
 
+def _broker_steps() -> str:
+    """How the analyst starts (or restarts) the broker, when that is what the check waits for: in the check's own
+    output, so there is no second command to run and no dead end where nobody can see a code."""
+    broker_is = broker.state_of(state_dir())
+    if broker_is == "on":
+        return ""
+    steps = _status.sign_in_steps(datalake.needs_login(), runs_dir().parent, COMMAND, broker_is == "old")
+    return "\n".join(["\nSend the analyst this as written (between the lines), wait for \"signed in\", then check again.",
+                      RULE, *steps, RULE])
+
+
 def _propose(text: str, rel: str) -> str | None:
     """Show the script's queries in the broker's window; why that was not possible, or None when it was."""
+    if broker.state_of(state_dir()) == "old":
+        return ("The broker was started before the kit was updated, so it cannot show the code that approves this run. "
+                "The analyst must restart it.")
     reply = broker.send(state_dir(), {"op": "plan", "text": text, "script": rel})
     if reply is None:
         return ("This script reads a source that needs the analyst's sign-in, and they approve its queries in the "
-                "broker's window, which is not running. Ask them to start it in their own terminal "
-                f"(`{COMMAND} status` prints the steps), then check again.")
+                "broker's window, which is not running.")
     if not reply["ok"]:
-        return ("The broker did not accept this plan: " + reply["error"] + " If the kit was updated since the broker "
-                "started, ask the analyst to restart it (Ctrl+C, then the same command).")
+        return ("The broker did not accept this plan: " + reply["error"] + " If a connector or dataset changed since the "
+                "broker started, ask the analyst to restart it (Ctrl+C, then the same command).")
     return None
 
 

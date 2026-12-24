@@ -62,7 +62,9 @@ class Workspace(unittest.TestCase):
         said = self.kit("check", script)                                       # the rule's example passes as it is
         self.assertIn("CHECK PASSED", said)
         code = re.search(r"--plan (\w+)", said).group(1)
-        self.assertTrue((path.parent / "plan.html").is_file())
+        message = said.split("-" * 40 + "\n")[1]                               # what the agent sends the analyst
+        self.assertIn(f"**To approve:** Reply `run {code}`", message)
+        self.assertIn(f"run {code}", (path.parent / "plan.html").read_text(encoding="utf-8"))
         self.kit("run", script, code=2)                                        # no code: refused
         said = self.kit("run", script, "--plan", code)
         self.assertIn("ANSWERED", said)
@@ -112,7 +114,7 @@ class Workspace(unittest.TestCase):
             self.assertIn(f"kit.py {verb}", rule)
         for outcome in ("READY", "NEEDS THE ANALYST", "NEEDS THE KIT'S ADMINISTRATOR", "ASK", "NOT FOUND",
                         "CHECK FAILED", "CHECK WAITS", "CHECK PASSED", "answered", "Large extract", "page.json",
-                        "run <code>", "glossary.md", "new conversation"):
+                        "run <code>", "To approve", "sees no code", "glossary.md", "new conversation"):
             self.assertIn(outcome, rule)
         self.assertNotIn("kit-rules/", rule)                                    # sends the agent to no other file
         self.assertNotIn("AGENTS.md", rule)
