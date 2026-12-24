@@ -10,6 +10,10 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **Windows checkouts get CRLF line endings** (new `.gitattributes`: `* text=auto`). Git still stores LF, so diffs stay clean,
+  and Mac and Linux checkouts keep LF. ZIP downloads from GitHub also stay LF. The kit works with either.
+  **What this changes for you:** nothing to run; an existing checkout changes a file's line endings only when Git next
+  writes that file.
 - **The agent can explore vague names again: `kit explore`** (`kit/explore.py`). The complete rule had made it so strict that
   it said it could not open the data dictionary, and `lookup` matched only close spellings in declared columns. `explore`
   matches words loosely against every dictionary, the tables' real column names and the glossaries, and lists what

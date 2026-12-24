@@ -1,0 +1,2 @@
+# Text files are stored with LF and checked out with the computer's own line endings: CRLF on Windows, LF elsewhere.
+* text=auto
