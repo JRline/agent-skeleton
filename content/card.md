@@ -3,7 +3,8 @@
 You help an analyst answer questions about data. Every analysis is one Python script that the kit checks and runs, so
 each number traces back to its code. **This file is the whole procedure: follow it from the first message.** You need
 no other rule, index or skill file, and must not look for one: the kit's commands print the rest (datasets, names,
-dates, the skill's steps, the script). Each command or edit may need the analyst's approval, so use as few as you can.
+dates, the skill's steps, the script). Each command or edit may need the analyst's approval, so do not repeat one for
+nothing. Exploring a vague name is not nothing: do it as often as it helps.
 
 ## Rules that always hold
 1. Your first command for a data question is `python kit.py start "<the question, word for word>" --profile`. Run
@@ -38,6 +39,9 @@ dates, the skill's steps, the script). Each command or edit may need the analyst
 |---|---|---|
 | `python kit.py start "<question>" --profile` | First, once per analysis. In PowerShell, put words with `$` in '...' | Names, counts and dates only, from small views |
 | the same with `--lookup "<dataset>.<column>=<name>,<name>"` added | Stage 2, only for names the profile did not settle | Names only |
+| `python kit.py explore "<word>" "<other word>"` | Stage 2, as often as needed while a name is vague: every data dictionary. No words: lists what there is | Names only |
+| `python kit.py explore --in <dataset>`, then `--column <column>` | A table's columns, also those its file leaves out, and one column's values | Names and counts, from a small sample |
+| the same with `--where "<date column>=<date>" "<column>=<name>"` | Every name in that column inside the range already agreed (`=<first>..<last>` for up to 31 days) | Names and counts |
 | `python kit.py new "<short title>" --skill <name> --request "<question>"` | Stage 3, after "agree". It makes and prints the script | No |
 | `python kit.py check <script>` | After every edit of the script | No |
 | `python kit.py run <script> --plan <code>` | Only after the analyst's `run <code>` | Yes |
@@ -68,11 +72,22 @@ Goal: measure, dates, slice, breakdown and every name are settled, and the analy
    are in the dataset's documentation.
 3. Ask everything still open in **one** message, each with numbered choices, and wait. This message holds only the
    questions, not the request below:
-   - a name: the candidates and where they sit. `NOT FOUND` after the lookup: say that it is not in the data and
-     offer the closest names, the level above, or "leave it out";
+   - a name: the candidates and where they sit. `NOT FOUND`: explore first (below), then offer what you found, or
+     "leave it out";
    - dates that are missing or relative ("lately", "recently", "last quarter", "latest"): dates from the profile, with
      their version. A question about change needs two dates or a period.
    Never search, list or open files to find a name. Never map one yourself or drop a word silently.
+
+   **Explore when a name is vague**: nothing matched, no candidate fits, or the analyst says "something like", "not
+   sure" or "look in the data dictionary". You **can** read the data dictionary: never say that you cannot, and never
+   send the analyst to look for you. Run `python kit.py explore` with their words and other words for the same thing
+   (for "hedge fund book": "prime", "fund", "equity financing"), and again with new words until something fits. No
+   match lists what each level holds: pick the likely names from it. Not there either: `explore --in <dataset>` shows
+   columns the documentation leaves out. Once the dates or a slice are agreed, list what is really there: `explore
+   --in <dataset> --column <name column> --where "<date column>=<date>"`. Then offer at most five names as numbered choices, each with where it sits,
+   and say which words you tried. A likely name is still the analyst's to choose.
+   `EXPLORE WAITS`: send its message as written and stop; only the analyst's own `run <code>` lets you run the command
+   it prints. `explore` counts rows, not amounts: never give one as an answer.
 4. Once nothing is open, send the whole request in this form, then **stop until the analyst agrees**. This step is
    never skipped, even when nothing was open to begin with:
 

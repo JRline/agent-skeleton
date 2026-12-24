@@ -23,7 +23,8 @@ from pathlib import Path
 from agent import connectors
 from agent.skills import get_skill, list_skills
 
-from . import brief as _brief, lookup as _lookup, names, profile as _profile, session, settle, status as _status
+from . import brief as _brief, explore, lookup as _lookup, names, profile as _profile, session, settle, \
+    status as _status
 
 DATASETS_SHOWN = 2          # datasets documented in full; any others the request touches are listed in one line
 
@@ -123,7 +124,8 @@ def _names(results: list[dict], used: list[str], state: Path | None = None) -> l
             options = "; ".join(f"{h['name']} ({h['where']}{_holds(h, state)})" for h in hits)
             lines.append(f"- {r['term']} → ? ASK: {options}")
         else:
-            near = f" Closest: {', '.join(r['nearest'])}." if r["nearest"] else ""
+            close = [f"{h['name']} ({h['where']})" for h in r.get("near") or []] or r["nearest"]
+            near = f" Closest: {'; '.join(close)}." if close else ""
             lines.append(f"- {r['term']} → ? NOT FOUND in the documentation or glossaries.{near}")
     return lines
 
@@ -135,7 +137,7 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
     terms = list(dict.fromkeys(extra_names + _brief.request_names(request, workspace)))
     results = names.find(terms, workspace) if terms else []
     used = _datasets(skill, results, request)
-    if profile and terms:              # read the profiles (and small dictionaries) first: the names use them
+    if profile and (terms or used):    # read the profiles (and small dictionaries) first: the names use them
         known = connectors.datasets()
         words = {}            # dataset -> the request's words pointing at it, each worth 1/(datasets it points at):
         for r in results:     # "VaR" (one dataset) outweighs "RWA" (three)
@@ -148,12 +150,16 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
                 _profile.read(name, state)
             except (ValueError, OSError):
                 pass                       # reported below, where the profile is shown
-        results = names.find(terms, workspace)
+        terms = list(dict.fromkeys(extra_names + _brief.request_names(request, workspace)))   # again: the dictionaries
+        results = names.find(terms, workspace)                                # now cached hold the lower-case names too
         used = _datasets(skill, results, request)
     for r in results:                  # matches in this request's datasets (and glossaries) first
         r["hits"] = sorted(r["hits"], key=lambda h: (h["where"].split(".")[0] not in used
                                                      and not h["where"].startswith("glossary"), "." not in h["where"]))
         _block(r, state)
+        if r["verdict"] == "NOT FOUND":
+            r["near"] = explore.nearest(r["term"], workspace)
+            r["nearest"] = [h["name"] for h in r["near"]] or r["nearest"]
         log(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
             r["hits"][0]["how"] if r["hits"] else "")
     out = ["## 1. Meaning in the data (documentation, glossaries and lookups)", ""]
@@ -193,8 +199,7 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
     if open_words and used and set(used) <= set(checked):   # every dictionary this request uses is cached
         out += ["", f"OPEN NAMES: {', '.join(open_words)}. They were checked against the whole data dictionary of "
                 f"{', '.join(checked)} (cached by today's profile), so no lookup is needed: ask the analyst about all "
-                "of them in one message, with the candidates above as numbered choices. Do not search, list or open "
-                "files to find a name."]
+                "of them in one message, with the candidates above as numbered choices. " + names.EXPLORE]
     elif open_words:
         out += ["", f"OPEN NAMES: {', '.join(open_words)}. {names.SETTLE_ORDER}"]
     return out, open_words
@@ -250,7 +255,7 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
     new, previous = session.open_(state, request, skill.name if skill else None, ready)
     session.set_(state, profiled=profile and ready)
     out = [f"KIT START: session {new['id']} for this request. Everything this request needs is below: do not open "
-           "or search files, and do not run status, skills, describe or find separately."]
+           f"or search files, and do not run status, skills or describe first. A vague name: `{command} explore \"<word>\"`."]
     if previous:
         out += ["", f"(Session {previous['id']} for \"{previous['request']}\" is closed. If this conversation "
                 "already worked on that analysis, tell the analyst: \"" + session.NEW_ANALYSIS + "\" and stop.)"]

@@ -193,8 +193,14 @@ and in the broker's window. Read the queries (in `plan.html`, laid out with thei
 - During the run the broker sends only the queries it showed. In a query with `{values}`, only the values may differ,
   and each must be a number, a date or a name.
 - `check` refuses SQL it cannot read in advance (`run_sql(sql)` with a variable): the agent writes it in the call.
-- Name lookups and profiles need no code: the broker writes those small queries itself. Your tool still asks you
+- Name lookups, profiles and exploring need no code: the broker writes those small queries itself. The exceptions are
+  a range over 31 days, a column of numbers the dataset's file does not declare as names (it may be an amount), and an
+  undeclared column with no range: `kit.py explore` shows that query and waits for your `run <code>`. Your tool still asks you
   before the command.
+- **Not sure of a name?** Say so ("something like the hedge fund book"). The agent then explores the data dictionaries
+  with `kit.py explore` and offers likely names; you choose. Exploring never shows amounts. Its light profile reads at
+  most 10,000 rows of a table, so the server can stop early. Once a date is agreed it can also list every name in a
+  column on that date (up to 31 days), which reads those days; there is no time limit except your driver's own.
 - A source without a login needs no broker: its code belongs to the script's text and works until you change it.
 
 **What keeps the approval yours.** The agent can read the code, so the kit cannot prove that you replied before a run.
@@ -297,7 +303,7 @@ This writes the same card and rules as for Cline (`kit-rules/00-kit.md`, the ful
 `.claude/skills/<skill>/SKILL.md`, and `.claude/settings.json`. The analysis flow is the same: `kit.py start` first,
 the session card after every command, one analysis per conversation.
 The settings file allows `kit.py status / skills / describe / find / check / new / page` without asking (they touch no
-data). It asks before `kit.py run / lookup / profile / start / brief` and every edit in `runs/`, whatever the permission
+data). It asks before `kit.py run / lookup / profile / explore / start / brief` and every edit in `runs/`, whatever the permission
 mode, and turns auto mode and bypass mode off for the workspace. It denies `python -c`, running scripts in `runs/`
 directly, `sqlite3`, reading `runs/*/results/` and `.kit/`, editing `kit.py`, the rules, the index or these settings,
 and starting the broker. Each command rule covers Bash and PowerShell, and `python`, `python3` and `py`. These rules

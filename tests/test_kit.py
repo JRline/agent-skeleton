@@ -860,7 +860,7 @@ class Brief(ScriptTestCase):
             hosts.init("cline", folder)
             card = (Path(folder) / ".clinerules" / "00-kit.md").read_text(encoding="utf-8")
             self.assertIn("kit.py start", card)
-            self.assertLess(len(card) // 4, 3800)       # complete, yet loaded every turn: grow it with care
+            self.assertLess(len(card) // 4, 4000)       # complete, yet loaded every turn: grow it with care
             self.assertIn("00-kit.md", (Path(folder) / "AGENTS.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("claude", folder)
@@ -1041,6 +1041,102 @@ class Profile(ScriptTestCase):
     def test_start_shows_the_profile_once_read(self):
         said = api.start("RWA of Markets by business line, latest vs FY2025Q3 end")
         self.assertIn("### Profile usage_limits", said)                  # read in setUp, shown without a query
+
+
+class Explore(ScriptTestCase):
+    """`kit explore`: browsing the dictionaries while a name is vague, with light queries; more only with a code."""
+
+    def sent(self, call) -> tuple[str, list[str]]:
+        queries, real = [], runner.send
+        with mock.patch.object(runner, "send", lambda sql, path, *a, **k: (queries.append(sql), real(sql, path, *a, **k))[1]):
+            return call(), queries
+
+    def test_a_vague_name_is_found_in_every_dictionary_without_amounts(self):
+        said, queries = self.sent(lambda: api.explore(["prime finance", "northwind"]))
+        self.assertIn("| Financing | usage_limits.business_line | Group Total > Global Markets |", said)
+        self.assertIn("Northwind Carriers", said)                               # another dataset's dictionary
+        self.assertNotIn("amount", " ".join(queries))
+        for q in queries:                                                      # views, or a table's column names only
+            self.assertTrue(q.endswith("1 = 0") or "_dims" in q or "_dates" in q, q)
+        self.assertEqual(self.sent(lambda: api.explore(["another word"]))[1], [])    # kept for a day
+
+    def test_no_match_or_no_word_lists_what_there_is(self):
+        for said in (api.explore(["zorbex"]), api.explore([])):
+            self.assertIn("- division (4): Corporate & Investment Banking; Global Markets", said)
+        self.assertIn("Nothing is close to zorbex", api.explore(["zorbex"]))
+
+    def test_a_light_profile_reads_a_sample_and_shows_no_amount(self):
+        said, queries = self.sent(lambda: api.explore([], "usage_limits"))
+        sample = [q for q in queries if "usage_limits WHERE" in q and "1 = 0" not in q]
+        self.assertEqual(len(sample), 1)
+        self.assertIn("LIMIT 10000) AS s", sample[0])
+        self.assertIn("partition_key = 'FY2025'", sample[0])
+        self.assertIn("| amount | yes | 0% |", said)                           # how many values, never which
+        self.assertIn("in a sample", api.explore([], "usage_limits", "product"))
+
+    def test_another_columns_values_wait_for_the_analysts_code(self):
+        ask, queries = self.sent(lambda: api.explore(["Q3"], "usage_limits", "fiscal_quarter"))
+        self.assertIn("EXPLORE WAITS: nothing was read", ask)
+        self.assertFalse([q for q in queries if "GROUP BY" in q])
+        code = re.findall(r"Reply `run (\w+)`", ask)[0]
+        with self.assertRaises(ValueError):
+            api.explore([], "usage_limits", "fiscal_quarter", "zzzzzz")
+        with self.assertRaises(ValueError):
+            api.explore([], "usage_limits", "amount", code)                    # the code is for that column only
+        self.assertIn("FY2025Q3", api.explore(["Q3"], "usage_limits", "fiscal_quarter", code))
+        self.assertIn("FY2025Q3", api.explore(["Q3"], "usage_limits", "fiscal_quarter"))     # kept: no new code
+
+    def test_every_name_inside_an_agreed_range_needs_no_code(self):
+        day, book = "as_of_date=2026-03-26", "division=Global Markets"
+        said, queries = self.sent(lambda: api.explore([], "usage_limits", "product", None, [day, book]))
+        self.assertIn("| FX Forwards |", said)
+        self.assertNotIn("Term Loans", said)                                    # another division
+        self.assertIn("division = 'Global Markets' AND as_of_date".split(" AND ")[0], queries[-1])
+        self.assertIn("GROUP BY product", queries[-1])
+        early = self.sent(lambda: api.explore([], "usage_limits", "version", None, [day, "version=EARLY"]))[1][-1]
+        self.assertNotIn("CLOSED", early)                                       # a default gives way to the range
+        self.assertIn("FY2025Q4", api.explore([], "usage_limits", "fiscal_quarter", None, [day]))    # an undeclared name
+        self.assertIn("No rows", api.explore([], "usage_limits", "product", None, ["as_of_date=2026-03-28"]))
+        self.assertIn("| 2026-03-26 |", api.explore([], "usage_limits", "as_of_date", None, ["as_of_date=2026-03-20..2026-03-28"]))
+
+    def test_a_wide_range_or_amounts_still_wait_for_the_code(self):
+        wide = ["as_of_date=2025-04-01..2026-03-26"]
+        self.assertIn("EXPLORE WAITS", api.explore([], "usage_limits", "product", None, wide))
+        self.assertIn("EXPLORE WAITS", api.explore([], "usage_limits", "product", None, ["division=Global Markets"]))   # no date
+        said = api.explore([], "usage_limits", "amount", None, ["as_of_date=2026-03-26"])
+        self.assertIn("EXPLORE WAITS", said)
+        self.assertFalse(list((api.state_dir() / "profiles").glob("*range_amount.csv")))
+        ask = api.explore([], "usage_limits", "product", None, wide)
+        self.assertIn('--where "as_of_date=2025-04-01..2026-03-26" --plan', ask)
+        code = re.findall(r"Reply `run (\w+)`", ask)[0]
+        self.assertIn("Term Loans", api.explore([], "usage_limits", "product", code, wide))
+        for bad in ("amount=1", "as_of_date=lately", "division"):
+            with self.assertRaises(ValueError):
+                api.explore([], "usage_limits", "product", None, [bad])
+        from kit import explore
+        self.assertIn("'x'' OR 1=1'", explore.build("usage_limits", "range", "product",
+                                                      where=["as_of_date=2026-03-26", "division=x' OR 1=1"]))
+
+    def test_only_real_plain_column_names_reach_a_query(self):
+        from kit import explore
+        with self.assertRaises(ValueError):
+            api.explore([], "usage_limits", "amount) FROM x --")
+        with self.assertRaises(ValueError):
+            explore.build("usage_limits", "sample", columns=["amount) FROM usage_limits --"])
+        with self.assertRaises(ValueError):
+            explore.build("usage_limits", "top", "amount")
+        made = {"kind": "explore", "dataset": "usage_limits", "part": "top", "column": "product"}
+        self.assertTrue(broker.written_by_kit({"sql": explore.build("usage_limits", "top", "product"), "made": made}))
+        self.assertFalse(broker.written_by_kit({"sql": "SELECT amount FROM usage_limits", "made": made}))
+
+    def test_a_lower_case_name_is_not_dropped_in_silence(self):
+        said = api.start("How much RWA is in the prime finance book?", profile=True)
+        self.assertIn("prime finance → ? NOT FOUND", said)
+        self.assertIn("Financing (usage_limits.business_line)", said)
+        self.assertIn("kit.py explore", said[said.index("OPEN NAMES"):])
+        from kit import brief
+        for plain in ("How has Markets RWA moved lately by business line?", "Which counterparty drove the biggest product change?"):
+            self.assertEqual(brief._before_a_kind(plain), [])
 
 
 class RunDeviations(ScriptTestCase):
@@ -1457,6 +1553,24 @@ class Approval(ScriptTestCase):
             self.assertIn("press Ctrl+C in its window", text)
             self.assertIn("broker`", text)                                   # the command that starts the new one
         self.assertIn("CHECK WAITS", out["report"])
+
+    def test_explore_reads_names_freely_and_other_columns_with_a_code(self):
+        self.start()
+        self.assertIn("Financing", api.explore(["prime finance"]))
+        self.assertIn("Columns of usage_limits", api.explore([], "usage_limits"))
+        self.assertIn("FX Forwards", api.explore([], "usage_limits", "product", None, ["as_of_date=2026-03-26"]))
+        self.assertEqual(self.shown, [])                                        # no approval asked
+        ask = api.explore([], "usage_limits", "fiscal_quarter")
+        code = self.code()
+        self.assertIn(f"Reply `run {code}`", ask)
+        with self.assertRaises(ValueError):
+            api.explore([], "usage_limits", "fiscal_quarter", "aaaaaa")
+        self.assertIn("FY2025Q3", api.explore([], "usage_limits", "fiscal_quarter", code))
+        out = api.state_dir() / "profiles" / "x.csv"                            # the caches take nothing else
+        reply = broker.send(api.state_dir(), {"op": "sql", "sql": "SELECT SUM(amount) FROM usage_limits WHERE " + " AND ".join(
+            f"{c} = {c}" for c in ("partition_key", "scenario", "resource", "version", "method", "entity", "rule", "currency")),
+            "path": str(out), "run": None, "made": {"kind": "explore", "dataset": "usage_limits", "part": "sample"}})
+        self.assertFalse(reply["ok"])
 
     def test_the_script_hash_is_not_a_code(self):
         self.start()

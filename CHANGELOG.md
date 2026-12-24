@@ -10,6 +10,20 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The agent can explore vague names again: `kit explore`** (`kit/explore.py`). The complete rule had made it so strict that
+  it said it could not open the data dictionary, and `lookup` matched only close spellings in declared columns. `explore`
+  matches words loosely against every dictionary, the tables' real column names and the glossaries, and lists what
+  there is when nothing matches. `--in <dataset>` adds a light profile: dates, levels, and each column's blanks and
+  number of values, from a sample of at most 10,000 rows. `--column <column> --where "<date column>=<date>"` lists every
+  name inside the agreed range with its row count (GROUP BY, up to 31 days). The line: names and row counts are free;
+  a wider range, an undeclared column with no range, or an undeclared column of numbers (it may be an amount) needs the
+  analyst's `run <code>`. The rule tells the
+  agent to explore as often as it helps and to let the analyst choose (`content/card.md`, `content/rules/01-role.md`,
+  `kit/names.py`, `kit/start.py`).
+- **`start` no longer misses names in lower case.** "the prime finance book" was dropped in silence; it is now an open name,
+  with the closest names in the data (`kit/brief.py`, `kit/start.py`).
+  **What this changes for you:** restart every running broker (an older one cannot send these queries), and run
+  `kit init` again in each workspace. No query has a time limit unless the driver sets one.
 - **The run code shows in the chat and `plan.html` for every source** (the owner's decision). For a source with a sign-in it
   was only in the broker's window, and analysts did not find it. The broker now returns the code to `kit check`
   (`kit/approval.py`, `kit/api.py`, `kit/pages.py`). It still works once, within 30 minutes, for that script version, and

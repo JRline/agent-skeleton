@@ -68,11 +68,46 @@ def request_names(request: str, workspace: Path | None) -> list[str]:
     for result in names.find(sorted(lower), workspace) if lower else []:   # "loans": a business word in lower case
         if result["verdict"] != "NOT FOUND" and any(h["how"] in LOOSE for h in result["hits"]):
             found.append(result["term"])
+    for phrase in _before_a_kind(request):            # "the prime finance book": a name nobody wrote in capitals, known
+        inside = set(names.norm(phrase).split())       # or not: left out, it would drop out of the request in silence
+        if not any(inside <= set(names.norm(f).split()) for f in found):
+            found = [f for f in found if not set(names.norm(f).split()) <= inside] + [phrase]
     seen, out = set(), []
     for f in found:
         if names.norm(f) and names.norm(f) not in seen:
             seen.add(names.norm(f))
             out.append(f)
+    return out
+
+
+KINDS = {"book", "desk", "portfolio", "division", "business", "product", "region", "sector", "counterparty", "client",
+         "customer", "fund", "unit", "team"}                      # nouns an analyst puts a name in front of
+PLAIN = {"biggest", "largest", "smallest", "top", "main", "total", "whole", "entire", "same", "new", "old", "single",
+         "other", "another", "certain", "some", "both", "few", "several", "different", "specific", "individual", "first",
+         "second", "third", "higher", "lower", "highest", "lowest", "best", "worst", "trading", "banking", "or", "no",
+         "one", "two", "three", "five", "ten", "own", "our", "their", "your", "his", "her", "its", "these", "those",
+         "change", "changed", "changes", "move", "moved", "moves", "movement", "but", "not", "than", "when", "where",
+         "who", "if", "so", "within", "across", "under", "above", "below", "inside", "off", "through", "during", "using",
+         "use", "used", "usage", "drive", "drives", "drove", "driven", "drivers", "caused", "went", "go", "goes", "rose",
+         "fell", "split", "broken", "down", "including", "excluding", "without", "versus", "against", "towards", "until",
+         "after", "before", "it's", "limit", "limits", "breach", "breaches", "amount", "number", "level", "contributed",
+         "holds", "hold", "held"}
+
+
+def _before_a_kind(request: str) -> list[str]:
+    """Lower-case words written straight before a kind of thing in the singular: "the hedge fund book" -> "hedge fund".
+    At most three words, ended by any everyday word."""
+    words, out = re.findall(r"[\w&'-]+|[.,;:?!()]", request), []
+    for i, word in enumerate(words):
+        if word.lower() not in KINDS or (i + 1 < len(words) and words[i + 1].lower() in KINDS):
+            continue
+        run, j = [], i - 1
+        while j >= 0 and len(run) < 3 and re.fullmatch(r"[a-z][a-z&-]+", words[j]) \
+                and not {words[j]} & (COMMON | TIME | PLAIN):
+            run.insert(0, words[j])
+            j -= 1
+        if run and not (len(run) == 1 and run[0] in KINDS):
+            out.append(" ".join(run))
     return out
 
 

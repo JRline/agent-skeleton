@@ -73,6 +73,10 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
   query may pull a dataset at full granularity (rows estimated from the profile and lookups). A larger pull needs
   the docstring line `Large extract: up to N rows (<reason>)` (at most 1,000,000), shown on the plan page for the
   analyst's approval.
+- **Exploring is part of agreeing the request.** While a name is vague the agent browses with `kit explore`
+  (`kit/explore.py`) as often as it helps: every dictionary, the tables' real columns, a sample of at most 10,000 rows,
+  or every name of a column inside an agreed range (`--where`, up to 31 days). Names and row counts are free; a wider
+  range, or numbers the dataset's file does not declare as names, need the analyst's `run <code>`. Never tighten the rule so that the agent refuses to look in the data dictionary.
 - **Replies are marked and readable.** Every agent reply starts with `**[Workflow N/5 · stage]**` or
   `**[Ad hoc · outside the workflow]**` (`content/rules/01-role.md`); each approval says what to check. The plan and the
   answer are self-contained HTML pages beside the script (`plan.html` from `kit check`, `answer.html` from `kit run`,
@@ -158,7 +162,7 @@ Synthetic local data comes from the connector's optional `sample.py` (git-ignore
   (docs/agent_kit.md §9); bring a module back from `langgraph-prototype` only when a stage needs it.
 
 ## Status (2026-12-08)
-- Built: `kit start / profile / status / brief / new / check / run / page / describe / find / lookup / skills /
+- Built: `kit start / profile / status / brief / new / check / run / page / describe / find / lookup / explore / skills /
   broker / init / install`; a Cline-only rule (`content/host_rules/cline.md`) for fewer clicks; the answer template with `field_allowed`; the login
   broker; host adapters for Cline and Claude Code (`kit/hosts.py`, rules in `content/rules/`, skills rendered from
   `extensions/skills/`). All unit tests pass (`tests/test_kit.py` and the data-access tests).

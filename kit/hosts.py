@@ -61,7 +61,7 @@ sys.exit(cli.main())
 # denied outright. The rules match the command as the agent types it, so they cover each way to call Python in both
 # shells; they catch slips, not intent: the broker's approval (kit/approval.py) is what cannot be talked round.
 SAFE_VERBS = ("status", "skills", "describe", "find", "check", "new", "page")
-DATA_VERBS = ("run", "lookup", "profile", "start", "brief")       # start and brief read data with --lookup/--profile
+DATA_VERBS = ("run", "lookup", "profile", "explore", "start", "brief")      # start and brief read data with --lookup/--profile
 SHELLS, PYTHONS = ("Bash", "PowerShell"), ("python", "python3", "py")
 
 

@@ -236,6 +236,13 @@ def report(results: list[dict], table) -> str:
     return "\n".join(lines).strip()
 
 
+# Browsing the dictionary is welcome while a name is vague; the folder's files are not a dictionary.
+EXPLORE = (
+    "When no candidate fits, or the analyst is not sure of the name, explore the data dictionary first, as often as you "
+    "need: `kit.py explore \"<word>\" \"<another word for it>\"` (without words it lists what there is). Do not search, "
+    "list or open files in this folder to find a name (old runs, input files, scripts, notes): they are not the data "
+    "dictionary, and a word found there is not a value in the data.")
+
 # The one order for settling a name, printed wherever a name is still open. Without it a model that meets an
 # unknown name searches the workspace's files (old runs, inputs, notes), where any match is a guess, not the data.
 SETTLE_ORDER = (
@@ -243,6 +250,4 @@ SETTLE_ORDER = (
     "dimension (a product, book, desk, region), one lookup with all of them (`kit.py start \"<the same request>\" --lookup "
     "<dataset>.<column>=<word>,<word> ...`; the dimensions are in the datasets' documentation), with "
     "`Check in this lookup:` before it, for the analyst to approve; 2. then ask the analyst everything still open, "
-    "in one message, with the candidates as numbered choices. Do not search, list or open files in this folder to "
-    "find a name (old runs, input files, scripts, notes): they are not the data dictionary, and a word found there "
-    "is not a value in the data.")
+    "in one message, with the candidates as numbered choices. " + EXPLORE)

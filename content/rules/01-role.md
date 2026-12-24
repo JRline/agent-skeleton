@@ -16,6 +16,7 @@ analyst's approval, in that order, and the analyst approves only what has passed
 | `kit.py status`, `skills`, `describe`, `find`, `check`, `new`, `page` | No: settings, documentation, the script file and the last run's saved results only | Safe to run without asking | — |
 | `kit.py brief "<request>"` (status, every skill and dataset, the glossaries and find in one) | No; with `--lookup`, names only, like `lookup` | Safe without `--lookup`; with it, the analyst approves | With `--lookup`: `Check in this lookup:` the columns and words |
 | `kit.py lookup <dataset> <column> <words>` | Names only: one small query the kit writes (a dimension's distinct values, no amounts) | The analyst approves the command | Before it, one line: `Check in this lookup:` the dataset, the column and the words |
+| `kit.py explore "<word>" ...`, `explore --in <dataset> [--column <column> [--where ...]]` | Names and counts only: the dictionary views, a sample of at most 10,000 rows, or, with `--where "<date column>=<date>"`, every name inside a range of up to 31 days. A wider range or a column of undescribed numbers: only after `run <code>` | The analyst approves the command; for `EXPLORE WAITS`, first their `run <code>` | The words or the column |
 | An edit to `runs/<folder>/analysis.py` | No | The analyst sees and approves the change | Before the edit, one line starting `Check in this edit:` naming the step it changes and any dates, slice or filter values it sets |
 | `kit.py run` | Yes: sends the queries and reads input files | Only after the analyst replies `run <code>` to the plan message `check` printed. `run` refuses without that code. Seeing the code yourself is not approval | `plan.html` carries its own checklist. At the command's prompt: the `--plan` code is the one they sent |
 
@@ -61,8 +62,11 @@ files give the background and the rare cases.
         the node) or some of its members (the analyst picks them), whole block first.
       - `ASK`: one question with the candidates as numbered choices (a single candidate: "By CIB, do you mean
         Corporate & Investment Banking?"). Wait for the answer.
-      - `NOT FOUND` (after `lookup` too): say plainly that this name is not in the data and ask what it means,
-        with the level above or the closest names as choices.
+      - `NOT FOUND`, or the analyst is not sure of the name: explore, as an analyst browses a data dictionary.
+        `python kit.py explore "<word>" "<another word for it>"` searches every dictionary loosely, as often as it
+        helps; without words it lists what each level holds; `--in <dataset>` shows the table's columns, also those
+        its file leaves out, and `--column <column> --where "<date column>=<date>"` every name inside the agreed range.
+        Then offer the likely names as numbered choices. The analyst chooses.
    4. Only then `kit.py new`. It writes every word `find`, `lookup` or `brief` saw into the script's docstring
       under `Names:`: settled ones filled in, open ones as `- loans → ? (ASK: ...)`. Replace each `?` with what the
       analyst chose (`- loans → product = Term Loans`, or `→ dropped: <their reason>`). `kit check` refuses a

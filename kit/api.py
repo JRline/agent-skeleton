@@ -402,6 +402,25 @@ def profile(dataset: str, refresh: bool = False, scan: bool = False) -> str:
     return _profile.report(dataset, _profile.read(dataset, state_dir(), refresh, scan), runner.markdown_table)
 
 
+def explore(terms: list[str], dataset: str | None = None, column: str | None = None, plan: str | None = None,
+            where: list[str] | None = None) -> str:
+    """Look around while the request is vague (kit/explore.py): names in every dictionary, a table's columns, a
+    column's values (in the range `where` gives). Reads names and counts only; a wide range or a column that may hold
+    amounts needs `plan`, the code the analyst sent back."""
+    from . import explore as _explore
+    if column and not dataset:
+        raise ValueError("--column needs --in <dataset>.")
+    if where and not column:
+        raise ValueError("--where goes with --in <dataset> --column <column>.")
+    if plan and not column:
+        raise ValueError("--plan goes with --in <dataset> --column <column>, as in the command explore printed.")
+    if column:
+        return _explore.column(dataset, column, terms, state_dir(), runner.markdown_table, COMMAND, plan, where)
+    if dataset and not terms:
+        return _explore.describe(dataset, state_dir(), runner.markdown_table)
+    return _explore.search(terms, state_dir(), runs_dir().parent, runner.markdown_table, dataset)
+
+
 def card(options: list[str]) -> str:
     """The session card a command's output ends with (empty when no session is open)."""
     return _session.card(state_dir(), options)

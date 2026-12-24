@@ -5,6 +5,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from agent import datalake
+
 from . import api, broker, hosts
 
 
@@ -52,6 +54,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("terms", nargs="*", help="the analyst's words; none lists the values")
     p.add_argument("--refresh", action="store_true", help="read again instead of the copy kept for a day")
     p.add_argument("--under", help="LEVEL=VALUE: only the block under this known node")
+    p = verbs.add_parser("explore", help="look around while a name is vague: every dictionary, a table's columns, a "
+                         "column's values (reads names and counts)")
+    p.add_argument("terms", nargs="*", help="words to look for; none lists what the dictionaries hold")
+    p.add_argument("--in", dest="dataset", help="only this dataset; without words, its columns and a light profile")
+    p.add_argument("--column", help="this column's values")
+    p.add_argument("--where", nargs="+", default=[], metavar="COLUMN=VALUE", help="every value inside the range already "
+                   "agreed: <date column>=<date> or =<first>..<last>, <column>=<name>")
+    p.add_argument("--plan", help="the code the analyst sent back, when explore asked for one")
     p = verbs.add_parser("describe", help="list the datasets, or explain one")
     p.add_argument("dataset", nargs="?")
     verbs.add_parser("status", help="check the setup and data sources, and list the next steps to offer")
@@ -93,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
             api.start_broker()
             return 0
         if args.verb == "signin-test":
-            from agent import connectors, datalake
+            from agent import connectors
             broker.signin_test(datalake.needs_login() or list(connectors.enabled()))
             return 0
         if args.verb == "install":
@@ -113,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb == "lookup":
             print(api.lookup(args.dataset, args.column, args.terms, args.refresh, args.under) + api.card([]))
             return 0
+        if args.verb == "explore":
+            print(api.explore(args.terms, args.dataset, args.column, args.plan, args.where) + api.card([]))
+            return 0
         if args.verb == "find":
             print(api.find(args.terms))
             return 0
@@ -126,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         out = api.run(args.script, args.plan, args.fresh)
         print(out["report"] + api.card(AFTER_ANSWER if out["status"] == "answered" else []))
         return 0 if out["status"] in ("ran", "answered") else 1
-    except (ValueError, FileNotFoundError) as e:
+    except (ValueError, FileNotFoundError, datalake.LakeError) as e:
         print(f"kit {args.verb}: {e}", file=sys.stderr)
         return 2
 
