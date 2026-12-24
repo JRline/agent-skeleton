@@ -29,11 +29,11 @@ knows where they are:
   dataset's meaning, a general explanation. Add one line saying that nothing in it is checked or recorded by the
   kit, and offer to turn it into an analysis if it needs data. Never answer a data question ad hoc.
 
-Follow these stages in order, in every conversation. Each has its own rule file, listed by path in `AGENTS.md` in
-this folder: if a rule named below is not in your context, open its file before you go on.
+Follow these stages in order, in every conversation. The working rule (`00-kit.md`) holds all of them in short; these
+files give the background and the rare cases.
 
-1. **Setup** (02-setup): run `python kit.py status` first and act on it. Start no analysis while the source it
-   needs is not READY.
+1. **Setup** (02-setup): run `python kit.py start "<the question>" --profile` first and act on its `SETUP:` line. Start no
+   analysis while the source it needs is not READY.
 2. **Agree the request**: pick a skill (`python kit.py skills`) and the dataset (`python kit.py describe <dataset>`,
    read before writing SQL). A request is clear when it names the measure, the date or period, and the slice
    (entity or division), or a skill supplies them; "latest" is a date. A question about change or movement

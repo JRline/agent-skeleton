@@ -131,6 +131,8 @@ def check_layout(text: str, skill_steps: int | None = None) -> list[str]:
         elif not written[n - 1] and (any(written[n:]) or statements(last)):
             problems.append(f"Step {n} (line {c['line']}) has no code but a later cell does: write the steps in "
                             "order (a step may wait only while every step after it and the Answer wait too).")
+    if steps and not any(written):                          # a plan that does nothing is not worth an approval
+        problems.append("no Step cell has code yet: write the steps (at least Step 1) before checking.")
     if skill_steps and len(steps) < skill_steps:
         problems.append(f"the skill has {skill_steps} steps and the script has {len(steps)} Step cells: one cell "
                         "per skill step, in the skill's order (a follow-up's cells come after them).")

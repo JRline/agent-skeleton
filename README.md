@@ -118,8 +118,8 @@ What to know:
 | File | What it is for |
 |---|---|
 | `kit.py` | The launcher the agent calls. It stores the kit's folder and the environment's Python: don't edit it, run `kit init` again instead |
-| `.clinerules/00-kit.md` | The working card, the only rule Cline loads every turn |
-| `kit-rules/` | The full working rules, read only for a case the card does not cover |
+| `.clinerules/00-kit.md` | The working rule: the whole procedure, every step and limit, in one file. Cline loads it on every turn and needs no other file |
+| `kit-rules/` | Longer background on each stage, for people and rare cases. No step depends on it |
 | `AGENTS.md` | The index of the card, rules and commands |
 | `glossary.md` | Your own words for things in the data. The agent adds a line only after you confirm a meaning; `kit init` never overwrites it |
 | `.clineignore` | Hides query results and the broker's key from the agent |
@@ -127,8 +127,11 @@ What to know:
 
 ## 3. Set up Cline
 
-1. **Open the workspace folder itself** (File > Open Folder), not a parent folder.
-2. In Cline's rules popover (under the chat box), check that `00-kit.md` is listed and switched on.
+1. **Open the workspace folder itself** (File > Open Folder), not a parent folder and not the kit's own folder. Cline
+   loads rules only from the folder that is open: opened one level up, it works without the kit's rule.
+2. In Cline's rules popover (under the chat box), check that `00-kit.md` is listed and switched on. Then ask a question:
+   the first command must be `kit.py start ... --profile` and each reply must start with `[Workflow N/5 · ...]`. If
+   not, the rule is not loaded: check the open folder first.
 3. **Approvals.** Keep "Edit files" set to ask (each script edit is shown as a diff) and "Execute all commands" off
    (`kit.py run`, the step that reads data, must always ask). "Execute safe commands" may be on: only
    `kit.py status / skills / describe / check / new` touch no data. If your Cline asks for every action, nothing
@@ -170,7 +173,7 @@ recorded by the kit).
 | Step | What you say or do | What the agent does | What you check before you go on |
 |---|---|---|---|
 | 1 Setup | Start a chat: "Check the setup" (or ask your question straight away) | Runs `kit.py status` and tells you which data sources are ready, then offers numbered next steps | Every source you need says READY. If not, follow the steps it gives (step 4 above) |
-| 2 Agree the request | Ask in your own words in a **new** chat, e.g. "How has RWA moved since the quarter end?" | Runs `kit.py start`: what your words mean in the data (checked against the cached data dictionaries), the skill that fits, and the dates loaded. Asks you, with numbered choices, about any open name, a relative date ("lately", "last quarter") or a missing measure, period or slice, then sends the whole request back as bullets | Each name and date in the bullets. Reply "agree", or say what to change. It must not guess a period or slice |
+| 2 Agree the request | Ask in your own words in a **new** chat, e.g. "How has RWA moved since the quarter end?" | Runs `kit.py start ... --profile`: what your words mean in the data (checked against the cached data dictionaries), the skill that fits, and the dates loaded. Asks you, with numbered choices, about any open name, a relative date ("lately", "last quarter") or a missing measure, period or slice, then sends the whole request back as bullets | Each name and date in the bullets. Reply "agree", or say what to change. It must not guess a period or slice |
 | 3 Script | Approve each edit (shown as a diff) | Writes `runs/<folder>/analysis.py`, one cell per step, and runs `kit.py check` until the checks pass. Then writes **the plan** to `runs/<folder>/plan.html` and sends you a short message with a link to it. Open it in your browser: each step shows what it reads; click a query to unfold its SQL and a table of its filters; then a "Before you approve, check" list and the code | The dates or period, the fiscal year, the slice and the business filters in the filter table. Reply `run <code>` to approve, or say what to change |
 | 4 Run and answer | Reply `run <code>` (the code is in the plan message, or in your broker window for a source that needs a login); approve the `kit.py run ... --plan <code>` command when your tool asks | Runs the checked script, writes **the answer** to `runs/<folder>/answer.html` and sends you its text with a link to the page. The page has the answer, any charts (ask the agent for one: it writes `page.json` and redraws the page without re-running), the result tables (each with a Copy button that pastes into Excel), each step as it ran with its queries folded under it, and a table of where each number comes from (the script variable). `answer.xlsx` beside it holds the same tables for Excel | The numbers come only from the answer and its tables. `answer.html` shows which script variable each number is |
 | 5 Next steps | Reply with a number, or ask a follow-up | Offers 2 to 5 numbered options: a drill-down, other dates, another breakdown, how a number was made, a new analysis | A follow-up goes back to step 2 on the same script |

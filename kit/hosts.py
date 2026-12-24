@@ -2,7 +2,7 @@
 
 This is the only module that knows a host's file names. The card (content/card.md), the rules (content/rules/) and
 the skills are written once, host-neutral, and every host gets the same layout: the card, loaded every turn; the
-full rules in kit-rules/ for reference; AGENTS.md (the index) and kit.py. Only where the card is loaded from and a
+longer rules in kit-rules/ for reference; AGENTS.md (the index) and kit.py. Only where the card is loaded from and a
 few host files differ. Check the names against the host's documentation when it updates: they change between
 versions.
 """
@@ -24,9 +24,9 @@ KIT_ROOT = Path(__file__).resolve().parent.parent
 RULES_DIR = KIT_ROOT / "content" / "rules"
 CARD_SOURCE = KIT_ROOT / "content" / "card.md"
 HOSTS = ("cline", "claude")
-RULES = "kit-rules"                 # the full rules, for reference: the card sends the agent there for rare cases
-# The card is the one rule file loaded every turn: short, because a host may ask a click per file read and a small
-# model's context is small. Each stage's details arrive in the output of the command that starts it.
+RULES = "kit-rules"                 # the longer rules, for reference: no step depends on them
+# The card is the one rule file loaded every turn, and it holds every step by itself: a host may load nothing else
+# (not AGENTS.md, no skills, no workflows) and may ask a click per file read.
 CARD = {"cline": ".clinerules/00-kit.md",          # Cline loads every file in .clinerules/
         "claude": f"{RULES}/00-kit.md"}            # Claude Code: imported by CLAUDE.md
 SKILLS = {"claude": ".claude/skills/{name}/SKILL.md"}   # hosts that pick skills themselves; `start` prints the skill
@@ -162,9 +162,8 @@ def index(rules: dict[str, str], skills: dict[str, str], command: str, card: str
     agent has to assume its host loaded a folder. The card is the procedure; the rules are reference."""
     title = lambda text: next((line.lstrip("# ").strip() for line in text.splitlines() if line.startswith("# ")), "")
     lines = ["# Instructions for the coding agent in this analysis workspace (written by kit init: do not edit)", "",
-             f"The procedure is the card `{card}`; open it if it is not in your context. The kit's commands print",
-             "each stage's details when the stage starts. The rule files below are reference: open one only when the",
-             "card or a command's output does not cover the case in front of you.", "", "## Rules (reference)", ""]
+             f"The whole procedure is in `{card}`: follow it, and open it first if it is not in your context. The kit's",
+             "commands print the rest. The rule files below are background for people and rare cases: no step needs them.", "", "## Rules (reference)", ""]
     lines += [f"{i}. `{rel}`: {title(text)}" for i, (rel, text) in enumerate(rules.items(), 1)]
     lines += ["", "## Skills (ready-made analyses)", "",
               "`start` prints the skill that matches the request in full; its steps become the script's cells.", ""]
@@ -191,7 +190,7 @@ def global_rule(host: str) -> str:
     return f"""# Analysis kit (for every folder)
 
 In a folder that has no `kit.py` yet, when the analyst asks a question about data, your first and only command is
-`{command} start "<the question, word for word>"`. It sets the folder up for the analysis kit (one approval) and
+`{command} start "<the question, word for word>" --profile`. It sets the folder up for the analysis kit (one approval) and
 starts the analysis; from then on follow the folder's own card (`{CARD[host]}`) and what the commands print.
 In a folder that has `kit.py`, this rule does nothing: the folder's own card applies.
 """

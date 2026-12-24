@@ -11,9 +11,10 @@ is too much: every skill and every dataset in full, most of it about other analy
 
 Then the session card with the options for the next step. Run again with the same request and `--lookup`,
 `--names` or `--profile`, it continues the session and prints only the meaning part; a plain `start` always opens a
-new session. `--profile` reads the dataset's shape from its small views (kit/profile.py); once read, every later
+new session, and so does `--profile` alone once the session has read the profile (the usual first command carries
+it). `--profile` reads the dataset's shape from its small views (kit/profile.py); once read, every later
 `start` shows it without reading anything. The full documentation stays one command away
-(`describe <dataset>`), and nothing here reads data unless lookups are asked for.
+(`describe <dataset>`), and nothing here reads data unless lookups or the profile are asked for.
 """
 from __future__ import annotations
 
@@ -229,7 +230,10 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
     current = session.load(state)
     # Only adding names or lookups continues a session. A plain start is a new analysis, even with the same words:
     # the kit cannot see where a conversation begins, and a new conversation needs the full output.
-    if current and _same(current["request"], request) and (lookups or extra_names or profile):
+    # `--profile` alone continues only a session that has not read the profile yet: the usual first command has it.
+    more = lookups or extra_names or (profile and not current.get("profiled")) if current else False
+    if more and _same(current["request"], request):
+        session.set_(state, profiled=profile or current.get("profiled", False))
         skill = get_skill(current["skill"].get("name") or "") if current["skill"].get("name") else None
         part, open_words = meaning(request, extra_names, lookups, skill, workspace, state, command, table, log,
                                    docs=False, profile=profile)
@@ -244,6 +248,7 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
     if chosen and skill is None:
         raise ValueError(f"Unknown skill: {chosen}.")
     new, previous = session.open_(state, request, skill.name if skill else None, ready)
+    session.set_(state, profiled=profile and ready)
     out = [f"KIT START: session {new['id']} for this request. Everything this request needs is below: do not open "
            "or search files, and do not run status, skills, describe or find separately."]
     if previous:

@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     try:
         if args.verb == "start":
+            if api.COMMAND == api.KIT_COMMAND:
+                print(NOT_A_WORKSPACE + "\n")
             print(api.start(args.request, args.names, args.lookup, args.skill, args.profile))
             return 0
         if args.verb == "profile":
@@ -100,7 +102,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.verb == "init":
             written = hosts.init(args.host, args.folder)
-            print(f"Workspace ready for {args.host}: {args.folder}\n" + "\n".join(f"  {w}" for w in written))
+            print(f"Workspace ready for {args.host}: {args.folder}\n" + "\n".join(f"  {w}" for w in written)
+                  + f"\n\nNext: open this folder itself in your editor (not a folder above it), or the agent does not "
+                  f"load its rule:\n  {Path(args.folder).expanduser().resolve()}\nThen check that the agent lists "
+                  f"{hosts.CARD[args.host]} among its rules, and start a new conversation.")
             return 0
         if args.verb == "brief":
             print(api.brief(args.request, args.names, args.lookup))
@@ -128,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
 
 # The stage rules arrive with the command that starts the stage, not all at once at the beginning: the agent reads
 # them right before it needs them (docs/agent_kit.md §5).
-SCRIPT_RULES = """RULES FOR THE SCRIPT (in full: rule 03-script):
+SCRIPT_RULES = """RULES FOR THE SCRIPT:
 - Edit the cells in place in ONE edit; keep the docstring, `# %% Setup` and the cell titles as written.
 - Every Step cell holds code: a step that settles parameters writes them as variables (start = "2025-12-30");
   comments alone do not count. Record agreed dates in the docstring as `Dates: ... (approved by the analyst)`.
@@ -155,6 +160,11 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT (in full: rule 03-script):
   the kind the analysis needs (or the analyst asks for): line for dates, bar/barh for categories, pie for shares of
   one total (at most 8 slices). Never draw one yourself.
 - Then check once; fix every problem it lists in one edit and check again."""
+
+# An agent opened on the kit's own folder reads the maintainers' AGENTS.md, not the workspace's rule: say so at once.
+NOT_A_WORKSPACE = ("NOTE: this is the kit's own folder, not an analysis workspace, so the working rule for analyses is not "
+                   "loaded here. For an analysis, tell the analyst to open their workspace folder itself in the editor and "
+                   "ask there (`python -m kit init --host <host> <folder>` makes one). Go on here only to test the kit.")
 
 AFTER_ANSWER = ["<a drill-down into the biggest item the answer names> (recommended)",
                 "The same analysis for other dates or another slice",

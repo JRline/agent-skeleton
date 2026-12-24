@@ -61,6 +61,12 @@ def update(folder: Path, stage: int | None = None, **run) -> dict | None:
     return _save(folder, session)
 
 
+def set_(folder: Path, **fields) -> dict | None:
+    """Change the session's own fields (its skill, whether it read the profile). No session: nothing to change."""
+    session = load(folder)
+    return None if session is None else _save(folder, {**session, **fields})
+
+
 def meaning_line(state: Path) -> str:
     """The request's words and what each became, from the names the kit recorded (kit/settle.py)."""
     done, still = [], []
@@ -70,6 +76,8 @@ def meaning_line(state: Path) -> str:
         else:
             still.append(e["term"])
     parts = done + ([f"open: {', '.join(still)}"] if still else [])
+    if not parts and ((load(state) or {}).get("run") or {}).get("script"):
+        return "as in the script's Names lines"              # a script that passed its check took the words up
     return "; ".join(parts) or "no names to settle"
 
 

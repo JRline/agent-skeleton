@@ -106,8 +106,8 @@ For Cline, it writes:
 | File | What it is for |
 |---|---|
 | `kit.py` | The launcher the agent calls (`python kit.py start / new / check / run`). It points to the kit's folder and its interpreter: don't edit it, run `kit init` again instead. |
-| `.clinerules/00-kit.md` | The working card, the only rule file Cline loads every turn (about 1,000 tokens): the fixed start (`kit.py start` first, one analysis per conversation), the five stages (setup, agree the request, script, answer, next steps), the session card and what the agent must never do. Each stage's details arrive in the output of the command that starts it. The same card serves every host. |
-| `kit-rules/01-role.md` … `06-next-steps.md` | The full working rules, for reference: the card sends the agent there only for a case it does not cover. Not loaded every turn. |
+| `.clinerules/00-kit.md` | The working rule, complete in one file (about 3,500 tokens, loaded every turn): the first command, every command and when to use it, the five stages step by step with the message forms, an example script, what to do for each result of `check` and `run`, and what the agent must never do. It needs no other file, workflow or skill feature. The commands print the rest (datasets, names, dates, the skill's steps). The same text serves every host. |
+| `kit-rules/01-role.md` … `06-next-steps.md` | Longer background on each stage, for people and rare cases. Not loaded, and no step depends on it. |
 | `glossary.md` | Your own words for things in the data (`- Markets: division = Global Markets`). The agent adds a line only after you confirm a meaning; `kit init` never overwrites it. |
 | `AGENTS.md` | The index: the card, every rule file by its exact path, and the commands. Rules refer to each other by path too. |
 | `.clineignore` | Hides `runs/*/results/` (the query results) and `.kit/` (the broker's address and key) from Cline. The agent sees results only through the kit's report. |
@@ -125,9 +125,11 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 ## 6. Set up Cline in the workspace
 
 1. **Open the workspace folder itself** in VS Code (File > Open Folder…), not a parent folder. Cline reads
-   `.clinerules/` and `.clineignore` from the workspace root.
+   `.clinerules/` and `.clineignore` from the workspace root. Opened one level up, or on the kit's own folder, it works
+   without the rule (`kit.py` cannot see which folder is open, so `kit init` prints the folder to open).
 2. **Check the rule is on.** In Cline's rules popover (under the chat box), `00-kit.md` should be
-   listed and switched on.
+   listed and switched on. A quick test: ask a question; the first command must be `kit.py start ... --profile` and
+   each reply must start with `[Workflow N/5 · ...]`.
 3. **Auto-approve.** The approvals follow the LangGraph agent's: you approve writing code and reading data, and
    you approve a run only after the kit has checked it and the agent has shown you its queries.
    - Keep **"Edit files"** set to ask: each script edit is shown to you as a diff.
@@ -148,7 +150,7 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 
 ## Daily use
 
-- **A new question: a new Cline task.** Type the question; the agent's first command is `kit.py start`. Approve
+- **A new question: a new Cline task.** Type the question; the agent's first command is `kit.py start ... --profile`. Approve
   it; the agent shows what your words mean in the data and asks about anything open.
 - After each step the agent offers the next options (the session card at the end of every kit output). Pick one.
 - You approve: any lookup of names in the data, the script edit, then `run <code>` after reading `plan.html` (for a source
@@ -222,13 +224,13 @@ Where `python` is only the Microsoft Store stub, `kit init` writes `py kit.py` i
 ## 8. Run an analysis
 
 Start a new Cline task and ask, e.g. "How did RWA by division change between 2025-09-30 and the latest date?".
-The agent's first command is `kit.py start`: it picks the skill that fits and shows what your words mean in the
+The agent's first command is `kit.py start ... --profile`: it picks the skill that fits and shows what your words mean in the
 data. The agent then:
 
 | Step | What the agent does | What you approve |
 |---|---|---|
-| 0 | `python kit.py start "<your question>"`: opens the session and prints, for this question only, what your words mean in the data (the datasets it needs, including one whose column you name, e.g. "counterparties"), the suggested skill and the next command. It starts with one setup line; the full status (which sources are ready, whether you need to sign in: step 7) only when a source is not ready | the command |
-| 1 | `python kit.py start "..." --profile`: reads the datasets' small dictionary and dates views (never the data itself; `kit.py profile <dataset> --scan` only if you allow it), caches a dictionary of up to 20,000 paths, and checks every word against it with no further query. Asks you, in one message with numbered choices, about each open name ("Markets": Global Markets or Market risk? a node with several members: the whole block or some?), a relative date (offered as the dates loaded) and a missing measure or period; `kit.py lookup` only for a name no cached dictionary holds. Then sends the agreed request as bullets | the commands, and "agree"; `glossary.md` in your workspace remembers meanings you confirmed |
+| 0 | `python kit.py start "<your question>" --profile`: opens the session and prints, for this question only, what your words mean in the data (the datasets it needs, including one whose column you name, e.g. "counterparties"), the suggested skill and the next command. It starts with one setup line; the full status (which sources are ready, whether you need to sign in: step 7) only when a source is not ready | the command |
+| 1 | Part of the same command (`--profile`): reads the datasets' small dictionary and dates views (never the data itself; `kit.py profile <dataset> --scan` only if you allow it), caches a dictionary of up to 20,000 paths, and checks every word against it with no further query. Asks you, in one message with numbered choices, about each open name ("Markets": Global Markets or Market risk? a node with several members: the whole block or some?), a relative date (offered as the dates loaded) and a missing measure or period; `kit.py lookup` only for a name no cached dictionary holds. Then sends the agreed request as bullets | the commands, and "agree"; `glossary.md` in your workspace remembers meanings you confirmed |
 | 2 | `python kit.py new "<title>" --skill <skill> --request "..."`: creates `runs/<date>-<title>/analysis.py` with one cell per step | the command |
 | 3 | Fills the cells: `run_sql(...)` queries, pandas steps, and an `answer()` template whose numbers are script variables | the edit, shown as a diff |
 | 4 | `python kit.py check runs/<folder>/analysis.py`: checks the code and every query (one SELECT, documented datasets, required filters) without running anything. A problem goes back to the agent, which fixes the cell and checks again; you are not asked | nothing, if "Execute safe commands" is on |

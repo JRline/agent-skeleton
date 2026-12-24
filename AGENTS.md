@@ -16,7 +16,7 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 | Every task | `AGENTS.md` (this file), then `CHANGELOG.md` (its latest sections: what changed since the docs were written) |
 | Any change to the kit (`kit/`, `agent/`) | `docs/agent_kit.md`, the section for the module you change |
 | Setup, deployment or anything an analyst does | `docs/deploy_kit.md` |
-| A working rule the workspace agent follows | every file in `content/rules/`: `01-role.md`, `02-setup.md`, `03-script.md`, `04-evidence.md`, `05-feedback.md`, `06-next-steps.md` |
+| A working rule the workspace agent follows | `content/card.md` (the whole procedure), then the background in `content/rules/`: `01-role.md`, `02-setup.md`, `03-script.md`, `04-evidence.md`, `05-feedback.md`, `06-next-steps.md` |
 | What `kit init` writes for each host | `kit/hosts.py`, then the generated `AGENTS.md` of a scratch workspace |
 | A connector, dataset or skill | `docs/extensions.md`, `docs/dataset_entry.md`, `extensions/connectors/_template/connector.py`, `extensions/connectors/_template/datasets/_template.md`, `extensions/skills/_template.md` |
 | The list of all documentation | `docs/README.md` |
@@ -56,7 +56,7 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 - **The script's layout is enforced.** `kit check` refuses a script that drops the layout `kit new` wrote
   (`runner.check_layout`). Each run that answers writes `analysis_standalone.py` (`kit/standalone.py`), which anyone
   can run without the kit; it asks for the sign-in with getpass.
-- **Every analysis starts with `kit start "<request>"`, in a new conversation** (`kit/start.py`, `kit/session.py`).
+- **Every analysis starts with `kit start "<request>" --profile`, in a new conversation** (`kit/start.py`, `kit/session.py`).
   It opens a session in `.kit/session.json` and prints only this request's slice of the three layers: meaning in the
   data (the datasets the skill or the request's names point to, plus any dataset whose own column the request names,
   e.g. "counterparties"), the suggested skill, and the `new` command. Every kit output ends with the session card
@@ -110,7 +110,10 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 entry in `kit/cli.py`, a test in `tests/test_kit.py`; then the rules in `content/rules/` if the agent should use it,
 and the allow rules in `kit/hosts.py` (`CLAUDE_SETTINGS`) if Claude Code may run it without asking.
 
-**Change a working rule** (`content/rules/*.md`): keep each rule short and literal; write `python kit.py` (`kit init`
+**Change a working rule**: `content/card.md` is the rule agents follow, and it must be complete by itself: some hosts
+load only rules (no `AGENTS.md`, skills or workflows), so never make a step depend on another file. Change it first,
+then the background in `content/rules/*.md`. `tests/test_workspace.py` runs its example script and the whole procedure
+in a real workspace. Test a rule change there, never from the kit's own folder, where hosts load this file instead. Keep each rule short and literal; write `python kit.py` (`kit init`
 substitutes the command that works on the machine). Refer to another rule as `(0N-name)`: `kit init` turns that
 into the file's path in the workspace, and lists every rule and skill by path in the workspace's `AGENTS.md`, so the
 agent never has to assume its host loaded a folder. `01-role.md` holds the standard procedure (setup, request,

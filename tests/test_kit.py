@@ -343,6 +343,15 @@ class RunScript(ScriptTestCase):
 
 
 class Answer(unittest.TestCase):
+    def test_a_column_named_like_a_pandas_method_is_the_data(self):
+        import pandas as pd
+        table = pd.DataFrame({"product": ["IR Swaps"], "count": [3], "size": [2.5]})
+        self.assertEqual(fill("{top.product} {top.count} {t.iloc[0].size}", {"top": table.iloc[0], "t": table})[0],
+                         "IR Swaps 3 2.50")
+        self.assertEqual(fill("{t.product}", {"t": table})[0], "IR Swaps")
+        with self.assertRaisesRegex(AnswerError, "function"):
+            fill("{top.mean}", {"top": table.iloc[0]})
+
     def test_fills_and_binds(self):
         import pandas as pd
         ns = {"top": pd.Series({"division": "Global Markets", "change": 1234.5}), "totals": {"EMEA": 7.0}}
@@ -851,7 +860,7 @@ class Brief(ScriptTestCase):
             hosts.init("cline", folder)
             card = (Path(folder) / ".clinerules" / "00-kit.md").read_text(encoding="utf-8")
             self.assertIn("kit.py start", card)
-            self.assertLess(len(card) // 4, 1200)                          # loaded every turn: kept short
+            self.assertLess(len(card) // 4, 3500)       # complete, yet loaded every turn: grow it with care
             self.assertIn("00-kit.md", (Path(folder) / "AGENTS.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("claude", folder)

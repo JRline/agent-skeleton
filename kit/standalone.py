@@ -105,13 +105,26 @@ def read_input(name, **kwargs):
     raise FileNotFoundError(f"Input file {{name}} not found: put it in an inputs folder beside this file ({{INPUT_FOLDERS[0]}}).")
 
 
+def _field(field):
+    """The value a field names; a column or row label comes before a pandas method of the same name (product)."""
+    first, rest = string._string.formatter_field_name_split(field)
+    value = globals()[first]
+    for is_attribute, key in rest:
+        labels = getattr(value, {{1: "index", 2: "columns"}}.get(getattr(value, "ndim", 0), ""), None)
+        if is_attribute and not (labels is not None and hasattr(value, "loc") and key in labels):
+            value = getattr(value, key)
+        else:
+            value = value[key]
+    return value
+
+
 def answer(template, tables=None):
     """Print the answer with each {{variable}} filled from this script, then its tables."""
     parts = []
     for literal, field, spec, _ in string.Formatter().parse(template):
         parts.append(literal)
         if field is not None:
-            value, _ = string.Formatter().get_field(field, (), globals())
+            value = _field(field)
             if hasattr(value, "item") and getattr(value, "size", 1) == 1:
                 value = value.item()
             parts.append(format(value, spec))

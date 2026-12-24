@@ -149,9 +149,10 @@ produced the run, so eval results can be compared across Cline, Claude Code and 
 
 ```
 content/
-  rules/                 working rules, one topic per file (neutral wording)
+  card.md                the working rule: the whole procedure in one file, all a host needs to load
+  rules/                 background for it, one topic per file (neutral wording)
     01-role.md             what the agent is for, and the standard procedure (setup, request, script, answer, next steps)
-    02-setup.md            kit status first; what to do for each source state; never start the broker
+    02-setup.md            the SETUP line of kit start; what to do for each source state; never start the broker
     03-script.md           one script per analysis, one cell per step, run with kit run
     04-evidence.md         no arithmetic in replies; numbers only as {references} in answer()
     05-feedback.md         a rejection with a reason: make that change in that cell and resend
@@ -178,7 +179,7 @@ a `.gitignore` of `*` in each: analyses stay in one known place in the project a
 
 | | Cline (now) | Claude Code (later) | GitHub Copilot (later) |
 |---|---|---|---|
-| Rules (every host: the same card from `content/card.md`, the full rules in `kit-rules/*.md` for reference, and `AGENTS.md`) | the card as `.clinerules/00-kit.md` (loaded every turn) | the card as `kit-rules/00-kit.md`, imported by `CLAUDE.md` with `AGENTS.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
+| Rules (every host: the same card from `content/card.md`, longer background in `kit-rules/*.md`, and `AGENTS.md`) | the card as `.clinerules/00-kit.md` (loaded every turn) | the card as `kit-rules/00-kit.md`, imported by `CLAUDE.md` with `AGENTS.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
 | Skills | printed by `kit start` (works without Cline workflows) | `.claude/skills/<skill>/` (copied as is), and printed by `kit start` | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
 | Hiding data from the agent | `.clineignore` | permission deny rules for `Read(runs/*/results/**)` and similar | content exclusion settings |
 | Fewer approvals | "Execute safe commands" for the verbs that touch no data | allow rules for `status`, `skills`, `describe`, `find`, `check`, `new`, `page`; ask rules, in every permission mode, for `run`, `lookup`, `profile`, `start`, `brief` and edits in `runs/` (Bash and PowerShell); auto and bypass modes off | tool approval settings |
@@ -191,7 +192,8 @@ sets itself up depends on the analyst's first words. So every analysis starts in
 first rule makes `kit start` its first command (a host feature such as a workflow is not needed: some Cline versions
 have none); the kit, not the model, keeps the session
 (`kit/session.py`) and ends every output with its card, so the next step comes from stored state. Context follows
-the same idea: one short card is loaded every turn, and each stage's details arrive in the output of the command
+the same idea: one rule file is loaded every turn and holds the whole procedure by itself (some hosts load only rules:
+no workflows, no skills, no `AGENTS.md`), and the details of this request arrive in the output of the command
 that starts it (`start` for names and skill, `new` for the script rules, `check` and `run` for theirs), with only
 this request's dataset and skill in full. The card names the three layers' parts of the analysis: skill, meaning
 in the data, run. The kit cannot see where a host's conversation begins: a second question asked in an old task is

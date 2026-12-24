@@ -22,7 +22,8 @@ from . import approval, brief as _brief, broker, lookup as _lookup, names, settl
 
 
 RUNS_DIR: Path | None = None    # set by a workspace's kit.py (kit init), so analyses live in that workspace
-COMMAND = "python -m kit"        # how the agent calls the kit; a workspace's kit.py sets "python kit.py"
+KIT_COMMAND = "python -m kit"    # from the kit's own folder
+COMMAND = KIT_COMMAND            # how the agent calls the kit; a workspace's kit.py sets "python kit.py"
 
 
 def runs_dir() -> Path:
@@ -70,6 +71,7 @@ def new(title: str, skill: str | None = None, request: str = "", need_session: b
     script.write_text(scaffold(title, found, request, settle.names_lines(settle.pending(state_dir()))),
                       encoding="utf-8")
     _session.update(state_dir(), stage=3, script=_display(script), state="script written, not checked yet")
+    _session.set_(state_dir(), skill={"name": found.name if found else None})     # the one used, not the one suggested
     return {"script": str(script), "folder": str(folder)}
 
 

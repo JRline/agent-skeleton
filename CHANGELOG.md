@@ -10,6 +10,24 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The workspace rule is complete by itself.** Analysts' Cline loads rules only (no `AGENTS.md`, skills or
+  workflows), and the short card sent it to other files for the steps. `content/card.md` (`.clinerules/00-kit.md` in a
+  workspace) now holds the whole procedure: every command, the stages with their message forms, a tested example
+  script, and what to do for each result of `check` and `run`. It is about 3,500 tokens instead of 1,200. The first
+  command now carries `--profile`, so dates and names are known after one approval; asking the same question in a new
+  conversation still opens a new session (`kit/start.py`). `content/rules/` is background only.
+- **The wrong folder is reported.** Cline loads a workspace's rule only when that folder itself is open. `kit init`
+  prints the folder to open, and `python -m kit start` in the kit's own folder says that it is not a workspace.
+- **Faults found by running the procedure in a real workspace.** `{row.product}` in an answer printed a pandas method
+  instead of the product's name, also in `analysis_standalone.py` (`kit/answer.py`, `kit/standalone.py`: the data's own
+  label now comes first). `check` passed a script with no code in any step (`kit/runner.py` refuses it). The session
+  card named the suggested skill after `new` ran without it (`kit/api.py`).
+- **Tests in a real workspace.** New `tests/test_workspace.py` runs `kit init`, then every command through that
+  workspace's own `kit.py`, and checks that the rule names no other file.
+  **What this changes for you:** run `kit init` again in each workspace and `kit install` again where the global rule
+  is used, then open the workspace folder itself. Edit `content/card.md` first when a rule changes. Not tried in a live
+  Cline or on a real Windows PC yet.
+
 - **The analyst approves a run in the broker's window (sources that need a sign-in).** `kit check` printed its plan
   code where the agent reads it, so the code proved that the script was unchanged, not that a person had approved it.
   New `kit/approval.py`: `kit check` sends the script to the broker, which reads the queries out of it, shows them in

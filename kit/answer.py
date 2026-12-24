@@ -7,6 +7,7 @@ Loaded by path in the isolated process (kit/_child.py), so it imports only the s
 """
 from __future__ import annotations
 
+import _string                      # what string.Formatter itself uses to split a field
 import re
 import string
 
@@ -26,6 +27,22 @@ def field_allowed(field: str) -> bool:
     """
     parts = [p.strip("'\"") for p in re.split(r"[.\[\]]", field) if p]
     return bool(parts) and parts[0].isidentifier() and all(_SAFE_PART.fullmatch(p) for p in parts)
+
+
+def _lookup(field: str, namespace: dict):
+    """The value a field names. For `row.product` on a pandas row or table, the data's own label comes before the
+    method of the same name (Series.product, .count, .size, .rank ...): `{top.product}` must never print a method."""
+    first, rest = _string.formatter_field_name_split(field)
+    value = namespace[first]
+    for is_attribute, key in rest:
+        labels = getattr(value, {1: "index", 2: "columns"}.get(getattr(value, "ndim", 0), ""), None)
+        if is_attribute and labels is not None and hasattr(value, "loc") and key in labels:
+            value = value[key]
+        else:
+            value = getattr(value, key) if is_attribute else value[key]
+    if callable(value):
+        raise AnswerError(f"{{{field}}} is a function, not a value of the data. Name a variable, a column or a row's item.")
+    return value
 
 
 def _one(field: str, value):
@@ -68,7 +85,7 @@ def fill(template: str, namespace: dict) -> tuple[str, list[dict]]:
         if conversion:
             raise AnswerError(f"{{{field}!{conversion}}}: conversions are not allowed; use a format spec instead.")
         try:
-            value, _ = string.Formatter().get_field(field, (), namespace)
+            value = _lookup(field, namespace)
             text = format(_readable(_one(field, value)) if not spec else _one(field, value), spec)
         except (KeyError, AttributeError, IndexError) as e:
             raise AnswerError(f"{{{field}}} is not a variable of the script ({type(e).__name__}: {e}).") from None

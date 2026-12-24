@@ -1,7 +1,7 @@
 # Setup and data sources
 
-Run `python kit.py status` at the start of each conversation, and again when the analyst says they signed in or
-when a run fails with a message about a source, the broker or a connection. It reads settings only (no data, no
+`python kit.py start` reports the setup at the start of each analysis. Run `python kit.py status` only when the analyst
+asks what they can do before asking a question, when they say they signed in, or when a run fails with a message about a source, the broker or a connection. It reads settings only (no data, no
 password) and ends with `SETUP:` and a numbered list of next steps.
 
 Act on each data source's state:
