@@ -1,10 +1,9 @@
-"""Approval the coding agent cannot give itself, for sources that need a sign-in (docs/agent_kit.md §4).
+"""One approval, one plan, one run, for sources that need a sign-in (docs/agent_kit.md §4).
 
-`kit check` prints its plan code where the agent reads it, so that code shows which script would run, not that a
-person looked. For a source that needs a sign-in, the broker holds the password, so the broker also holds the
-approval: `kit check` sends it the script, the broker reads the queries out of it, shows them in the analyst's own
-window with a random one-time code, and keeps both in memory only. The agent learns the code when the analyst
-replies `run <code>`. The broker then sends the lake only the queries of that plan, for that one run.
+For a source that needs a sign-in, the broker holds the password, so the broker also holds the approval: `kit check` sends it the script, the broker reads the queries out of it, shows them in the analyst's own
+window with a random one-time code, and keeps both in memory only. `kit check` shows the same code in its message and
+in plan.html, so the analyst need not look for the window. The agent can therefore read it: that the analyst replied
+`run <code>` first rests on the working rule and on the host's prompt for `kit run` (the owner's choice, 2026-12-24). The broker then sends the lake only the queries of that plan, for that one run.
 
 Two parts: what a plan allows (`read`, `allows`: a query as written, or one whose f-string values are plain literals),
 and the plans the broker holds (`propose`, `begin`, `permitted`, `end`, over one dict from `new_book`).
@@ -129,7 +128,7 @@ def new_book() -> dict:
 
 def propose(book: dict, text: str, script: str, show=print) -> dict:
     """A script that passed `kit check`: read its queries here (never taken from the request's word), show them and a
-    new code in the broker's window. The reply says only that they are shown; the code stays in the window."""
+    new code in the broker's window. The reply carries the code, for `kit check` to show."""
     problems = runner.check_script(text)
     allowed, unreadable = read(text) if not problems else ([], [])
     problems += unreadable
@@ -142,7 +141,7 @@ def propose(book: dict, text: str, script: str, show=print) -> dict:
     book["waiting"][code] = {"script": script, "sha": runner.sha(text), "allowed": allowed, "at": time.monotonic()}
     book["wrong"] = 0
     show(window(text, script, code))
-    return {"ok": True}
+    return {"ok": True, "code": code}
 
 
 def begin(book: dict, code: str, sha: str, show=print) -> dict:
@@ -173,7 +172,7 @@ def permitted(book: dict, token: str | None, sql: str) -> str | None:
     _lapse(book)
     run = book["runs"].get(token or "")
     if run is None:
-        return ("The analyst has not approved this query in the broker's window. Run `kit.py check`, send the analyst "
+        return ("The analyst has not approved this query. Run `kit.py check`, send the analyst "
                 "its message, and run with the code they reply with.")
     if not allows(run["allowed"], sql):
         return ("This query is not in the plan the analyst approved: only the {values} of a planned query may differ, "
@@ -217,8 +216,8 @@ def window(text: str, script: str, code: str) -> str:
         lines += ["", "Each {...} is a value filled in when the script runs: a number, a date or a name, nothing else."]
     lines += [f"\nInput file: {_plain(s['text'])}" for s in steps if s["op"] == "read_input"]
     lines += ["", f"If these are the queries you want, reply in the chat:   run {code}",
-              "If not, tell the agent what to change. The code works once, within 30 minutes. The agent cannot see it:",
-              "type it only to approve.", rule]
+              "If not, tell the agent what to change. The code works once, within 30 minutes. The chat and plan.html show "
+              "it too.", rule]
     return "\n".join(lines)
 
 

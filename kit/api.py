@@ -131,7 +131,7 @@ def check(script: str) -> dict:
                      for p in settle.value_problems(runner.parsable(s["template"]), known)]      # a built query
         problems += settle.open_problems(text, state_dir())
         problems += settle.extract_fit(limit, extract, sizes)
-    windowed = False                   # a source that needs a sign-in: approved in the broker's window
+    windowed = False                   # a source that needs a sign-in: the broker gives the code, for one run
     if not problems:
         allowed, problems = approval.read(text)
         windowed = bool(allowed)
@@ -142,15 +142,15 @@ def check(script: str) -> dict:
         lines = [f"CHECK FAILED: {rel}. Nothing ran.", *[f"  ! {p}" for p in problems],
                  "Fix these cells and check again. Do not ask the analyst to run a script that failed its check."]
         return {"ok": False, "problems": problems, "report": "\n".join(lines)}
-    if windowed and (refused := _propose(text, rel)):
+    code, refused = _propose(text, rel) if windowed else (runner.sha(text)[:6], None)
+    if refused:
         (path.parent / CHECKED).unlink(missing_ok=True)
         _session.update(state_dir(), stage=3, script=rel, state="check waits for the broker: then check again")
         return {"ok": False, "problems": [refused], "report": f"CHECK WAITS: {rel}. Nothing ran.\n  ! {refused}"
                 + _broker_steps()}
     steps = runner.plan(text)
     settle.claim(text, state_dir(), rel)
-    code = None if windowed else runner.sha(text)[:6]        # the broker's code is never known here
-    (path.parent / CHECKED).write_text(json.dumps({"sha": runner.sha(text), "code": code}), encoding="utf-8")
+    (path.parent / CHECKED).write_text(json.dumps({"sha": runner.sha(text), "code": None if windowed else code}), encoding="utf-8")
     plan_file = path.parent / PLAN_FILE
     reused = {s["text"]: r["run"] for s in steps if s["op"] == "run_sql" and s["literal"]
               for r in [runner.reusable(path.parent, s["text"])] if r}
@@ -179,17 +179,12 @@ def check(script: str) -> dict:
              + f"). {open_hint(plan_file)} Each step shows what it reads; "
              "click a query to see its SQL and filters. Check them and the list at the end.", "",
              *([f"This plan includes a large extract: up to {limit:,} rows ({extract}).", ""] if extract else []),
-             (f"**To approve:** Reply `run {code}` to run it, or tell me what to change." if code else
-              "**To approve:** The code is not in this chat. Your broker window (the terminal where you signed in) now shows "
-              "`APPROVE A RUN?`, the same queries and a one-time code. If they are what you want, reply `run` and that "
-              "code, or tell me what to change. If the window shows no code, tell me."), RULE,
-             (f"Only when the analyst replies `run {code}`: {COMMAND} run {rel} --plan {code}" if code else
-              f"Only when the analyst replies `run <code>`: {COMMAND} run {rel} --plan <code>, with the code they sent. "
-              "Only their broker window shows it: never guess one, or look for it in files or the terminal. It works "
-              "once; every run needs a new check."),
+             f"**To approve:** Reply `run {code}` to run it, or tell me what to change.", RULE,
+             f"Stop here and wait. Only when the analyst replies `run {code}`: {COMMAND} run {rel} --plan {code}",
+             *(["This code works once, within 30 minutes: every run needs a new check."] if windowed else []),
              "When the command's approval prompt appears, the analyst checks that its --plan code is the one they sent."]
     _session.update(state_dir(), stage=3, script=rel,
-                    state=f"check passed; waiting for the analyst's `run {code or '<code from their broker window>'}`")
+                    state=f"check passed; waiting for the analyst's `run {code}`")
     return {"ok": True, "plan": steps, "code": code, "file": str(plan_file), "report": "\n".join(lines)}
 
 
@@ -204,19 +199,19 @@ def _broker_steps() -> str:
                       RULE, *steps, RULE])
 
 
-def _propose(text: str, rel: str) -> str | None:
-    """Show the script's queries in the broker's window; why that was not possible, or None when it was."""
+def _propose(text: str, rel: str) -> tuple[str | None, str | None]:
+    """Give the broker the script's queries: (the one-time code it made for them, None), or (None, why it did not)."""
     if broker.state_of(state_dir()) == "old":
-        return ("The broker was started before the kit was updated, so it cannot show the code that approves this run. "
-                "The analyst must restart it.")
+        return None, ("The broker was started before the kit was updated, so it cannot give the code that approves this "
+                      "run. The analyst must restart it.")
     reply = broker.send(state_dir(), {"op": "plan", "text": text, "script": rel})
     if reply is None:
-        return ("This script reads a source that needs the analyst's sign-in, and they approve its queries in the "
-                "broker's window, which is not running.")
+        return None, ("This script reads a source that needs the analyst's sign-in, and the broker that holds it is not "
+                      "running.")
     if not reply["ok"]:
-        return ("The broker did not accept this plan: " + reply["error"] + " If a connector or dataset changed since the "
-                "broker started, ask the analyst to restart it (Ctrl+C, then the same command).")
-    return None
+        return None, ("The broker did not accept this plan: " + reply["error"] + " If a connector or dataset changed "
+                      "since the broker started, ask the analyst to restart it (Ctrl+C, then the same command).")
+    return reply["code"], None
 
 
 def _extra_checks(steps: list[dict]) -> list[str]:

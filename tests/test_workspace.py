@@ -114,7 +114,7 @@ class Workspace(unittest.TestCase):
             self.assertIn(f"kit.py {verb}", rule)
         for outcome in ("READY", "NEEDS THE ANALYST", "NEEDS THE KIT'S ADMINISTRATOR", "ASK", "NOT FOUND",
                         "CHECK FAILED", "CHECK WAITS", "CHECK PASSED", "answered", "Large extract", "page.json",
-                        "run <code>", "To approve", "sees no code", "glossary.md", "new conversation"):
+                        "run <code>", "only the analyst's own message approves", "To approve", "sees no code", "glossary.md", "new conversation"):
             self.assertIn(outcome, rule)
         self.assertNotIn("kit-rules/", rule)                                    # sends the agent to no other file
         self.assertNotIn("AGENTS.md", rule)

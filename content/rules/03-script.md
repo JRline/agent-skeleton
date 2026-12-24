@@ -35,8 +35,8 @@
      written, and stop. Do not copy the plan into the chat, shorten the message or replace it with the run
      command: the analyst reads `plan.html` and approves the queries, not the command. Do not edit `plan.html`.
 4. Run, only after the analyst replies `run <code>`: `python kit.py run runs/<folder>/analysis.py --plan <code>`.
-   For a source that needs a sign-in, only the analyst's broker window shows the code: use the one they type, never
-   guess one or look for it. It works once, within 30 minutes, so every run needs a new check. Such a query must be
+   You can see the code in the check's output, but only the analyst's reply approves: never run before it. For a source
+   that needs a sign-in it works once, within 30 minutes, so every run needs a new check. Such a query must be
    written directly in the call, `run_sql("""...""")` or `run_sql(f"""... {value} ...""")`, never passed as a
    variable; each `{value}` is a number, a date or a name, never a column or a condition.
    This is the step that reads data. It refuses without the code of the current check, and it runs only a script

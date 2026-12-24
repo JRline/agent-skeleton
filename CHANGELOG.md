@@ -10,6 +10,13 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The run code shows in the chat and `plan.html` for every source** (the owner's decision). For a source with a sign-in it
+  was only in the broker's window, and analysts did not find it. The broker now returns the code to `kit check`
+  (`kit/approval.py`, `kit/api.py`, `kit/pages.py`). It still works once, within 30 minutes, for that script version, and
+  the broker still sends only the plan's queries. Since the agent can now read the code, the rule says that only the
+  analyst's own `run <code>` approves (`content/card.md`), and the host's prompt before `kit run` matters more: keep
+  "Execute all commands" off. This replaces what the entries below say about the code being only in the window.
+  **What this changes for you:** restart every running broker, and run `kit init` again in each workspace.
 - **No more dead end without a run code.** A broker left open while the kit was updated still said READY but could show
   no code, so no run could be approved, and `check` gave an unrelated error. `kit status` now names it and gives the
   restart steps, and `kit check` prints the steps itself whenever it waits for the broker (`kit/broker.py` `state_of`,

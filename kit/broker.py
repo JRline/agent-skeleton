@@ -156,12 +156,13 @@ def _accept_loop(listener, runs: Path, relogin, stop, state: Path | None = None)
             return
 
 
-APPROVALS = 1          # in the ping reply: this broker shows plans and codes. A broker started before that has none
+APPROVALS = 2          # in the ping reply: this broker gives `kit check` the plan's code (2). One started before that
+                       # shows the code only in its window (1) or knows no plans (no number): it must be restarted
 
 
 def state_of(state: Path) -> str:
-    """"off", "old" (started before the kit was updated: it signs in and sends queries, but shows no codes, so no run
-    could ever be approved) or "on"."""
+    """"off", "old" (started before the kit was updated: it signs in and sends queries, but gives `kit check` no code
+    to show) or "on"."""
     reply = send(state, {"op": "ping"})
     return "off" if reply is None else "on" if reply.get("approvals") == APPROVALS else "old"
 

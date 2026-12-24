@@ -153,8 +153,8 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 - **A new question: a new Cline task.** Type the question; the agent's first command is `kit.py start ... --profile`. Approve
   it; the agent shows what your words mean in the data and asks about anything open.
 - After each step the agent offers the next options (the session card at the end of every kit output). Pick one.
-- You approve: any lookup of names in the data, the script edit, then `run <code>` after reading `plan.html` (for a source
-  that needs a login, the code is in your broker window: step 7).
+- You approve: any lookup of names in the data, the script edit, then `run <code>` after reading `plan.html` (the code
+  is in the chat and at the end of that page).
 - A follow-up on the same analysis (other dates, another breakdown, a drill-down) stays in the same task. A
   different question goes to a new task: the conversation would otherwise carry the last analysis's names and
   dates into it. The agent says so if you ask one in the old task.
@@ -182,18 +182,10 @@ it again in its window and retries that query once. The broker writes results on
 lookup and profile caches (`.kit/lookups/`, `.kit/profiles/`), and only for checked read-only SELECTs. Without it, a query on a source that needs a login fails with a message saying to
 start it. The agent must not start the broker. Refuse if it asks to run it.
 
-**Approving a run in the broker's window.** For a source that needs a login, `kit.py check` sends the script to the
-broker, whose window then shows every query it would send and a one-time code:
-
-    APPROVE A RUN?  runs/20261223-101500-rwa_by_division/analysis.py   (10:15:42)
-
-    Query 1 of 1 on <source> - Step 1: RWA by division on both dates
-        SELECT ...
-
-    If these are the queries you want, reply in the chat:   run k7m2qd
-
-Read the queries there (`plan.html` shows the same, laid out with the filters in a table; the window is what counts),
-then reply `run k7m2qd` in the chat. The agent cannot see the code, so a run shows that someone looked.
+**Approving a run.** For a source that needs a login, `kit.py check` sends the script to the broker, which reads the
+queries out of it and makes a one-time code. The code is on the `To approve` line in the chat, at the end of `plan.html`
+and in the broker's window. Read the queries (in `plan.html`, laid out with their filters, or in the window), then reply
+`run <code>` in the chat.
 
 - The broker must be running before `kit.py check`. If it is not, the check says `CHECK WAITS`.
 - A code works once, for that version of the script, within 30 minutes. A re-run, an edit or a restarted broker needs
@@ -203,11 +195,12 @@ then reply `run k7m2qd` in the chat. The agent cannot see the code, so a run sho
 - `check` refuses SQL it cannot read in advance (`run_sql(sql)` with a variable): the agent writes it in the call.
 - Name lookups and profiles need no code: the broker writes those small queries itself. Your tool still asks you
   before the command.
-- A source without a login works as before: the code is in the chat message, and approving the `kit.py run` command
-  is what counts.
+- A source without a login needs no broker: its code belongs to the script's text and works until you change it.
 
-This stops the agent from approving its own run. It does not stop a malicious program under your own Windows account,
-which could tamper with the broker itself: that needs isolation by the operating system.
+**What keeps the approval yours.** The agent can read the code, so the kit cannot prove that you replied before a run.
+Two things do: the rule, which makes the agent stop after the check and wait for your `run <code>`, and your tool's own
+prompt before `kit.py run`. Keep "Execute all commands" off, and refuse a `kit.py run` you did not reply to. The broker
+still sends only the queries of the plan, once.
 
 The synthetic trial lake needs no login, so skip this step for a trial.
 
@@ -288,9 +281,9 @@ rewrites it; a failed run removes it, so it always matches the latest answer.
 | "kit run: … has not passed `kit.py check` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the message pointing to the new `plan.html`, and waits for your `run <code>`. |
 | "kit run: … needs `--plan <code>`" | The agent tried to run without your reply to the plan. It should send you the plan message; ask it to if it doesn't. |
 | `CHECK WAITS` … the broker's window, which is not running | Start the broker (step 7), tell the agent "signed in", and it checks again. |
-| "this is not a code the broker is waiting for" | The code was used, is older than 30 minutes, was replaced by a newer check, or the broker was restarted. The agent checks again; reply with the new code in the window. |
-| No run code anywhere after the check | A source without a login: the code is on the `To approve` line in the chat and at the end of `plan.html`; tell the agent "I see no code" and it checks again. A source that needs a login: the code is only in your broker window, under `APPROVE A RUN?`. If that window shows none, it is an old one: Ctrl+C in it, start the broker again (step 7), tell the agent "signed in". |
-| "The broker was started before the kit was updated" | It cannot show codes: Ctrl+C in its window, then start it again. |
+| "this is not a code the broker is waiting for" | The code was used, is older than 30 minutes, was replaced by a newer check, or the broker was restarted. The agent checks again; reply with the new code. |
+| No run code anywhere after the check | It is on the `To approve` line in the chat and at the end of `plan.html`. Tell the agent "I see no code" and it checks again. |
+| "The broker was started before the kit was updated" | It cannot give the check a code: Ctrl+C in its window, then start it again. |
 | "This query is not in the plan the analyst approved" | A value in the query was not a number, a date or a name when it ran. Nothing was sent; the agent rewrites the query and checks again. |
 | The answer has numbers that are not in the report's ANSWER | Ask the agent to reply with the ANSWER text only (rule `04-evidence.md`). |
 | The kit's folder was moved or renamed | Run `kit init` again from the new location: `kit.py` stores the old path. |

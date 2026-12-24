@@ -27,11 +27,10 @@ COPY_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4a2 2 0
 
 # ---------------------------------------------------------------- the two pages
 
-def plan_page(text: str, steps: list[dict], code: str | None, script: str, checklist: list[str], mark: str,
+def plan_page(text: str, steps: list[dict], code: str, script: str, checklist: list[str], mark: str,
               reused: dict[str, int] | None = None, notice: str = "") -> str:
     """What a run would do, step by step, for the analyst to approve with `run <code>`. `notice`: what the analyst
-    must see first (a large extract), above everything else. `code` None: the broker's window shows it, never this
-    page, which the agent could read."""
+    must see first (a large extract), above everything else."""
     ids = itertools.count(1)
     title, request = header(text)
     cells = _step_cells(text)
@@ -66,10 +65,7 @@ def plan_page(text: str, steps: list[dict], code: str | None, script: str, check
         body.append(_card("Steps", "<p>(no steps)</p>"))
     body.append(_card("Before you approve, check", '<ul class="checks">' + "".join(
         "<li>" + re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escape(c.lstrip("- "))) + "</li>" for c in checklist) + "</ul>"))
-    reply = (f'<p>Reply in the chat: <span class="code">run {escape(code)}</span></p>' if code else
-             "<p>Your broker window shows these queries and a one-time code. Check that they are the same as here (the "
-             'window decides: only what it shows can run), then reply in the chat: <span class="code">run</span> and '
-             "that code.</p>")
+    reply = f'<p>Reply in the chat: <span class="code">run {escape(code)}</span></p>'
     body.append(_card("Your reply", reply +
                       '<p class="muted">Or tell the agent what to change. This page is rewritten at every check; a '
                       "changed script gets a new plan code.</p>"))

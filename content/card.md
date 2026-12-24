@@ -13,7 +13,8 @@ dates, the skill's steps, the script). Each command or edit may need the analyst
 3. Never pick a date, measure, slice or meaning of a name yourself when the request leaves it open: ask.
    Offer the dates the kit printed. Any other date between the first and the latest is "not confirmed as loaded":
    say so when you offer it, and claim nothing else about it (such as a holiday).
-4. Never run `kit.py run` until the analyst has replied `run <code>`. Never guess, look up or fill in a code yourself.
+4. Never run `kit.py run` until the analyst has replied `run <code>`. Seeing the code in
+   the kit's output is not approval: never use it before they send it.
 5. Every number you send comes from the kit's ANSWER message. Do no arithmetic, and type no number from a preview.
 6. A **reply** is a message that waits for the analyst: start it with its mark, end it with the options, and stop. A
    `Check in this ...:` line is not a reply: write it just above the command or edit in the same turn and go straight
@@ -151,17 +152,17 @@ answer("""RWA changed by {total:,.0f} (JPY m), most in {top.business_line} ({top
 | It says | Do this |
 |---|---|
 | `CHECK FAILED` | Your work, not the analyst's: fix every problem listed in one edit, then check again. If a name is open, go back to stage 2 |
-| `CHECK WAITS` | The analyst's sign-in window is closed or out of date, so nobody can see a code: send the steps it prints as written, wait for "signed in", then check again |
-| `CHECK PASSED` | Send the message between the dashed lines **exactly as written, as your whole reply**, and stop. Add no summary and no options. It must hold the `To approve` line, **with its code if there is one**: the analyst may not see command output, and without that line they cannot go on. Only their reply approves the run |
+| `CHECK WAITS` | The analyst's sign-in is missing or out of date, so there is no code yet: send the steps it prints as written, wait for "signed in", then check again |
+| `CHECK PASSED` | Send the message between the dashed lines **exactly as written, as your whole reply**, and stop. Add no summary and no options. It must hold the `To approve` line, **with its code**: the analyst may not see command output, and without that line they cannot go on. Only their reply approves the run |
 
 **Run.** Only when the analyst replies `run <code>`: `python kit.py run <script> --plan <code>`, with the code they
-typed. For a source with a sign-in, only their sign-in window shows the code; it works once, within 30 minutes, so
-every run needs a new check. Any other reply is feedback: change the script and check again. Any edit, even one line,
-needs a new check and a new `run <code>`.
-- **The analyst sees no code:** run `check` again and send its new message whole. Showing them a code that `check` printed
-  is right; using it before they reply is not. For a source with a sign-in, `check` prints no code: the newest one is at
-  the bottom of their sign-in window. If that shows none, send the sign-in steps from `python kit.py status`, with
-  "close the old window first", then check again.
+typed. You can see the code in `check`'s output, but **only the analyst's own message approves**: never run in the same
+turn as `check`, never treat "ok", "continue" or an earlier "agree" as approval of a plan (ask for `run <code>`), and
+never reuse an old reply for a new plan. Any other reply is feedback: change the script and check again. Any edit, even
+one line, needs a new check and a new `run <code>`. For a source with a sign-in the code works once, within 30 minutes,
+so every run needs a new check.
+- **The analyst sees no code:** run `check` again and send its new message whole. Showing them the code is right; using
+  it before they reply is not.
 - **Error in the report:** fix that cell, check, send the new plan message, wait for the code. After three failed runs
   on the same problem, stop: quote the error line and offer a changed approach, a narrower request or the kit's
   administrator.

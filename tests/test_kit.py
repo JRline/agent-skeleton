@@ -1399,7 +1399,7 @@ class Broker(ScriptTestCase):
 
 
 class Approval(ScriptTestCase):
-    """A source that needs a sign-in: the plan's code is shown in the broker's window only, and the broker sends the
+    """A source that needs a sign-in: the broker makes the plan's one-time code, and sends the
     lake nothing but that plan's queries, once."""
 
     def setUp(self):
@@ -1428,19 +1428,18 @@ class Approval(ScriptTestCase):
         self.assertIn(words, str(e.exception))
         self.assertFalse((path.parent / "results").exists())
 
-    def test_the_code_is_in_the_window_and_nowhere_the_agent_reads(self):
+    def test_the_code_is_in_the_chat_the_page_and_the_window(self):
         self.start()
         path, out = self.checked()
         code = self.code()
         self.assertIn("Query 1 of 1 on sample_lake", self.shown[-1])
         self.assertIn("as_of_date IN ('2025-09-30', '2026-03-26')", self.shown[-1])
-        self.assertIsNone(out["code"])
-        self.assertIn("Your broker window", out["report"])
-        self.assertIn("**To approve:** The code is not in this chat.", out["report"])   # and where it is instead
-        self.assertNotIn(runner.sha(GOOD)[:6], out["report"])
-        root = api.runs_dir().parent
-        for file in (p for p in root.rglob("*") if p.is_file() and p.suffix in (".html", ".json", ".py", ".md")):
-            self.assertNotIn(code, file.read_text(encoding="utf-8"), file)
+        self.assertEqual(out["code"], code)
+        message = out["report"].split(api.RULE)[1]
+        self.assertIn(f"**To approve:** Reply `run {code}`", message)
+        self.assertIn(f"run {code}", (path.parent / "plan.html").read_text(encoding="utf-8"))
+        self.assertIn(f"Stop here and wait. Only when the analyst replies `run {code}`", out["report"])
+        self.assertNotEqual(code, runner.sha(GOOD)[:6])                              # random, for this plan only
         done = api.run(str(path), code.upper())
         self.assertEqual(done["status"], "answered", done["report"])
         self.assertNotIn("approved", json.dumps(done["record"]))
