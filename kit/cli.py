@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -20,22 +21,26 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lookup", nargs="*", default=[], metavar="DATASET.COLUMN[@LEVEL=VALUE][=WORD,WORD]",
                    help="dimension values to read from the data (names only)")
     p.add_argument("--skill", help="the skill to use, when the analyst picked one")
-    p.add_argument("--profile", action="store_true", help="also read the datasets' shape from their small views "
-                   "(levels and dates loaded; reads data, kept a day)")
+    p.add_argument("--profile", action="store_true", help="also the datasets' names and dates from their small views "
+                   "(shows the analyst the queries first; kept a day)")
     p = verbs.add_parser("profile", help="a dataset's levels and dates loaded, from its small views (reads data)")
     p.add_argument("dataset")
     p.add_argument("--refresh", action="store_true", help="read again instead of the copy kept for a day")
     p.add_argument("--scan", action="store_true", help="where the dataset names no small view, read the dataset "
-                   "itself once within its default filters (one aggregate pass; the analyst agrees first)")
+                   "itself once within its required filters (one aggregate pass; the analyst agrees first)")
+    p.add_argument("--where", nargs="+", default=[], metavar="COLUMN=VALUE", help="with --scan: a required filter that has no default")
     p = verbs.add_parser("new", help="start an analysis script")
     p.add_argument("title")
     p.add_argument("--skill", help="skill whose steps become the script's cells")
     p.add_argument("--request", default="", help="the request, as the user wrote it")
-    p = verbs.add_parser("check", help="check a script without running it, and list the queries a run would send")
-    p.add_argument("script")
-    p = verbs.add_parser("run", help="run a script that passed its check (the analyst approves), then print its report")
-    p.add_argument("script")
-    p.add_argument("--plan", help="the plan code from `check`, as the analyst sent it back to approve the run")
+    p = verbs.add_parser("check", help="check a script, or one query to look around with, and print it for the "
+                         "analyst's yes; sends nothing")
+    p.add_argument("script", metavar="SCRIPT_OR_SQL", help='the script, a .sql file, or the query itself: "SELECT ..." in the '
+                   "source's own SQL dialect")
+    p.add_argument("--why", default="", help="for a query: what it is for, in one line the analyst reads")
+    p = verbs.add_parser("run", help="after the analyst's yes: run the script, or send the queries shown last")
+    p.add_argument("script", nargs="?", help="the script; left out for queries outside a script")
+    p.add_argument("--plan", help="the code printed with the message the analyst said yes to")
     p.add_argument("--fresh", action="store_true", help="send every query again instead of reusing the saved "
                    "results of earlier steps (e.g. the final run, on today's data)")
     p = verbs.add_parser("page", help="redraw answer.html from the last run and page.json (charts); runs nothing")
@@ -54,14 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("terms", nargs="*", help="the analyst's words; none lists the values")
     p.add_argument("--refresh", action="store_true", help="read again instead of the copy kept for a day")
     p.add_argument("--under", help="LEVEL=VALUE: only the block under this known node")
-    p = verbs.add_parser("explore", help="look around while a name is vague: every dictionary, a table's columns, a "
-                         "column's values (reads names and counts)")
-    p.add_argument("terms", nargs="*", help="words to look for; none lists what the dictionaries hold")
-    p.add_argument("--in", dest="dataset", help="only this dataset; without words, its columns and a light profile")
-    p.add_argument("--column", help="this column's values")
-    p.add_argument("--where", nargs="+", default=[], metavar="COLUMN=VALUE", help="every value inside the range already "
-                   "agreed: <date column>=<date> or =<first>..<last>, <column>=<name>")
-    p.add_argument("--plan", help="the code the analyst sent back, when explore asked for one")
+    p.add_argument("--where", nargs="+", default=[], metavar="COLUMN=VALUE", help="a required filter that has no default")
     p = verbs.add_parser("describe", help="list the datasets, or explain one")
     p.add_argument("dataset", nargs="?")
     verbs.add_parser("status", help="check the setup and data sources, and list the next steps to offer")
@@ -86,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             print(api.start(args.request, args.names, args.lookup, args.skill, args.profile))
             return 0
         if args.verb == "profile":
-            print(api.profile(args.dataset, args.refresh, args.scan) + api.card([]))
+            print(api.profile(args.dataset, args.refresh, args.scan, args.where) + api.card([]))
             return 0
         if args.verb == "new":
             out = api.new(args.title, args.skill, args.request, need_session=True)
@@ -121,10 +119,7 @@ def main(argv: list[str] | None = None) -> int:
             print(api.brief(args.request, args.names, args.lookup))
             return 0
         if args.verb == "lookup":
-            print(api.lookup(args.dataset, args.column, args.terms, args.refresh, args.under) + api.card([]))
-            return 0
-        if args.verb == "explore":
-            print(api.explore(args.terms, args.dataset, args.column, args.plan, args.where) + api.card([]))
+            print(api.lookup(args.dataset, args.column, args.terms, args.refresh, args.under, args.where) + api.card([]))
             return 0
         if args.verb == "find":
             print(api.find(args.terms))
@@ -133,9 +128,15 @@ def main(argv: list[str] | None = None) -> int:
             print(api.page(args.script))
             return 0
         if args.verb == "check":
-            out = api.check(args.script)
+            sql = _query(args.script)
+            out = api.propose(sql, args.why) if sql else api.check(args.script)
             print(out["report"] + api.card([]))
             return 0 if out["ok"] else 1
+        if not args.script:
+            if not args.plan:
+                raise ValueError("give the script, or `--plan <code>` for the queries the analyst just approved.")
+            print(api.approved(args.plan) + api.card([]))
+            return 0
         out = api.run(args.script, args.plan, args.fresh)
         print(out["report"] + api.card(AFTER_ANSWER if out["status"] == "answered" else []))
         return 0 if out["status"] in ("ran", "answered") else 1
@@ -158,7 +159,7 @@ SCRIPT_RULES = """RULES FOR THE SCRIPT:
 - Filter on the exact names in the docstring's Names lines; never LIKE, ILIKE, regular expressions or LOWER(...).
 - Query at the level the question needs: GROUP BY that level, every required filter, only the dates needed. Over
   50,000 rows only for a large extract the analyst asked for and confirmed: the docstring line
-  `Large extract: up to N rows (<their reason>)` (at most 1,000,000), shown on the plan for their approval.
+  `Large extract: up to N rows (<their reason>)` (at most 1,000,000), shown with the queries for their yes.
 - Every SELECT, subqueries too, filters the dataset's required columns (`start` listed them: e.g. partition_key).
 - Dates: write the profile's dates as literals (as_of_date IN ('2025-12-30', '2026-03-26')); never MIN/MAX of the
   date column, which scans the whole table.
@@ -184,6 +185,13 @@ AFTER_ANSWER = ["<a drill-down into the biggest item the answer names> (recommen
                 "How a number was made (its step and query)",
                 "A new question (a new task: this one holds this analysis)",
                 "Done"]
+
+
+def _query(text: str) -> str | None:
+    """The SQL when `check` was given a query (or a .sql file), None when it was given a script."""
+    if text.lower().endswith(".sql") and Path(text).is_file():
+        return Path(text).read_text(encoding="utf-8-sig")
+    return None if text.lower().endswith(".py") or not re.match(r"\s*(\(|--|/\*|select\b|with\b)", text, re.I) else text
 
 
 def _short(path: str) -> str:

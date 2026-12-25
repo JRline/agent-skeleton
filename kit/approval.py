@@ -1,12 +1,14 @@
 """One approval, one plan, one run, for sources that need a sign-in (docs/agent_kit.md §4).
 
-For a source that needs a sign-in, the broker holds the password, so the broker also holds the approval: `kit check` sends it the script, the broker reads the queries out of it, shows them in the analyst's own
-window with a random one-time code, and keeps both in memory only. `kit check` shows the same code in its message and
-in plan.html, so the analyst need not look for the window. The agent can therefore read it: that the analyst replied
-`run <code>` first rests on the working rule and on the host's prompt for `kit run` (the owner's choice, 2026-12-24). The broker then sends the lake only the queries of that plan, for that one run.
+For a source that needs a sign-in, the broker holds the password, so the broker also holds the approval. `kit check` sends
+it a script, or the queries to look around with; the broker reads the queries itself, shows them in the analyst's own
+window, and makes a random one-time code for them, kept in memory only. After the analyst's yes in the chat, the agent
+passes that code on, and the broker sends the lake only those queries, once. The agent can read the code: that the
+analyst really said yes first rests on the working rule and on the host's prompt for `kit run` (the owner's choice,
+2026-12-24).
 
 Two parts: what a plan allows (`read`, `allows`: a query as written, or one whose f-string values are plain literals),
-and the plans the broker holds (`propose`, `begin`, `permitted`, `end`, over one dict from `new_book`).
+and the plans the broker holds (`propose`, `propose_queries`, `begin`, `permitted`, `end`, over one dict from `new_book`).
 """
 from __future__ import annotations
 
@@ -134,14 +136,41 @@ def propose(book: dict, text: str, script: str, show=print) -> dict:
     problems += unreadable
     if problems or not allowed:
         return {"ok": False, "error": "; ".join(problems) or "this script reads no source that needs a sign-in."}
-    _lapse(book)
-    for code in [c for c, p in book["waiting"].items() if p["script"] == script]:
-        del book["waiting"][code]                    # a new check of the same script replaces its old plan
-    code = "".join(secrets.choice(ALPHABET) for _ in range(6))
-    book["waiting"][code] = {"script": script, "sha": runner.sha(text), "allowed": allowed, "at": time.monotonic()}
-    book["wrong"] = 0
+    code = _wait(book, script, runner.sha(text), allowed)
     show(window(text, script, code))
     return {"ok": True, "code": code}
+
+
+def propose_queries(book: dict, queries: list[str], why: str, show=print) -> dict:
+    """Queries outside a script (the agent's own, a profile's, a lookup's): checked again here, shown and given one code."""
+    from . import gate
+    problems = [p for q in queries if (p := datalake.static_problem(q))]
+    if problems or not queries:
+        return {"ok": False, "error": "; ".join(problems) or "there is no query to approve."}
+    code = _wait(book, QUERIES, gate.sha(queries), [re.escape(q) for q in queries])
+    rule = "=" * 72
+    lines = ["", rule, f"APPROVE {len(queries)} QUER{'IES' if len(queries) > 1 else 'Y'}?  {_plain(why)}   ({time.strftime('%H:%M:%S')})"]
+    for i, q in enumerate(queries, 1):
+        lines += ["", f"Query {i} of {len(queries)} on {_plain(datalake.connector_for(q))}",
+                  *("    " + _plain(row) for row in q.splitlines())]
+    show("\n".join([*lines, "", APPROVE.format(code=code), rule]))
+    return {"ok": True, "code": code}
+
+
+QUERIES = "queries outside a script"
+APPROVE = ("If these are the queries you want, reply yes in the chat. If not, tell the agent what to change.\nThe approval "
+           "({code}) covers exactly this, once, within 30 minutes.")
+
+
+def _wait(book: dict, script: str, sha: str, allowed: list[str]) -> str:
+    """Keep a plan until its code is used: the newest one for a script replaces the older."""
+    _lapse(book)
+    for code in [c for c, p in book["waiting"].items() if p["script"] == script]:
+        del book["waiting"][code]
+    code = "".join(secrets.choice(ALPHABET) for _ in range(6))
+    book["waiting"][code] = {"script": script, "sha": sha, "allowed": allowed, "at": time.monotonic()}
+    book["wrong"] = 0
+    return code
 
 
 def begin(book: dict, code: str, sha: str, show=print) -> dict:
@@ -173,7 +202,7 @@ def permitted(book: dict, token: str | None, sql: str) -> str | None:
     run = book["runs"].get(token or "")
     if run is None:
         return ("The analyst has not approved this query. Run `kit.py check`, send the analyst "
-                "its message, and run with the code they reply with.")
+                "its message, and run it only after their yes.")
     if not allows(run["allowed"], sql):
         return ("This query is not in the plan the analyst approved: only the {values} of a planned query may differ, "
                 f"and each must be a number, a date or a name. To fix it, {HOW}; then check again.")
@@ -211,13 +240,11 @@ def window(text: str, script: str, code: str) -> str:
         lines.append(f"LARGE EXTRACT: up to {limit:,} rows ({_plain(extract)})")
     for i, s in enumerate(reads, 1):
         lines += ["", f"Query {i} of {len(reads)} on {_plain(s.get('source') or 'its source')} - {_plain(s['title'])}",
-                  *("    " + _plain(row) for row in runner.pretty(s.get("template") or s["text"]).splitlines())]
+                  *("    " + _plain(row) for row in (s.get("template") or s["text"]).splitlines())]
     if any(s.get("template") for s in reads):
         lines += ["", "Each {...} is a value filled in when the script runs: a number, a date or a name, nothing else."]
     lines += [f"\nInput file: {_plain(s['text'])}" for s in steps if s["op"] == "read_input"]
-    lines += ["", f"If these are the queries you want, reply in the chat:   run {code}",
-              "If not, tell the agent what to change. The code works once, within 30 minutes. The chat and plan.html show "
-              "it too.", rule]
+    lines += ["", APPROVE.format(code=code), rule]
     return "\n".join(lines)
 
 

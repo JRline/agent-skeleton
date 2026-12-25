@@ -25,10 +25,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import sqlglot
 from sqlglot import exp
 
-from agent import config, credentials, datalake, pysandbox
+from agent import config, credentials, datalake, dialects, pysandbox
 
 from . import broker
 
@@ -192,8 +191,9 @@ def pretty(sql: str) -> str:
     """The SQL laid out one clause and one condition per line, for reading only (the kit runs the SQL as the script
     wrote it). Unchanged when the parser cannot read it."""
     try:
-        return sqlglot.parse_one(sql, read="sqlite").sql(dialect="sqlite", pretty=True)
-    except sqlglot.errors.ParseError:
+        tree, dialect = datalake.parse(sql)
+        return tree.sql(dialect=dialects.reads(dialect) or None, pretty=True)
+    except datalake.LakeError:
         return sql.strip()
 
 
@@ -201,8 +201,8 @@ def readable(sql: str) -> str | None:
     """The template when the SQL parser reads it, else None: a `{...}` that stands for SQL rather than a value
     (a keyword, a whole condition) is checked only when the run sends the full query."""
     try:
-        return sql if sql and sqlglot.parse_one(sql, read="sqlite") else None
-    except sqlglot.errors.ParseError:
+        return sql if sql and datalake.parse(sql) else None
+    except datalake.LakeError:
         return None
 
 
@@ -273,34 +273,6 @@ def plan(text: str) -> list[dict]:
                 step["source"] = given
         steps.append(step)
     return steps
-
-
-def filters(sql: str) -> list[tuple[str, str]]:
-    """Each condition the query's WHERE clauses join with AND, as (column, condition), outer query first: what the
-    analyst checks before approving (dates, partition, slice, business filters). Empty when the SQL does not parse."""
-    try:
-        tree = sqlglot.parse_one(sql, read="sqlite")
-    except sqlglot.errors.ParseError:
-        return []
-    seen, out = set(), []
-    for where in tree.find_all(exp.Where):
-        parts, todo = [], [where.this]
-        while todo:
-            node = todo.pop(0)
-            if isinstance(node, exp.And):
-                todo[:0] = [node.left, node.right]
-            else:
-                parts.append(node.unnest() if isinstance(node, exp.Paren) else node)
-        for cond in parts:
-            cond = cond.copy()
-            for sub in list(cond.find_all(exp.Select)):          # a subquery's own filters get their own rows
-                sub.replace(exp.var("<subquery>"))
-            cols = list(dict.fromkeys(c.name for c in cond.find_all(exp.Column)))
-            text = cond.sql(dialect="sqlite")
-            if text not in seen:
-                seen.add(text)
-                out.append((", ".join(cols), text))
-    return out
 
 
 def markdown_table(rows: list[list], header: list[str]) -> str:
@@ -485,12 +457,12 @@ def reusable(run_dir: Path, sql: str) -> dict | None:
     return None
 
 
-def send(sql: str, path: Path, approved: str | None = None, made: dict | None = None) -> tuple[list[str], int]:
+def send(sql: str, path: Path, approved: str | None = None, rows: int | None = None) -> tuple[list[str], int]:
     """Run one checked SELECT and save it as CSV at `path`: through the broker when one is running (it holds the
-    sign-ins), else directly when the source needs none. Scripts' queries and `kit lookup` both come here. For the
-    broker's approval: `approved` is a script run's token, `made` says which lookup or profile the kit wrote it for."""
+    sign-ins), else directly when the source needs none. Every query comes here: a script's, and those that passed
+    kit/gate.py. `approved` is the broker's token for this approval; `rows` keeps only the first rows of the result."""
     lake = datalake.lake_for(sql)
-    sent = broker.send(STATE_DIR(), {"op": "sql", "sql": sql, "path": str(path), "run": approved, "made": made})
+    sent = broker.send(STATE_DIR(), {"op": "sql", "sql": sql, "path": str(path), "run": approved, "rows": rows})
     if sent is not None:
         if not sent["ok"]:
             raise datalake.LakeError(sent["error"])
@@ -498,18 +470,16 @@ def send(sql: str, path: Path, approved: str | None = None, made: dict | None = 
     if lake.connector.needs_login:
         raise datalake.LakeError(f"{lake.connector.name} needs your sign-in: ask the analyst to start the broker "
                                  "in their own terminal (python kit.py broker), then run again.")
-    return lake.export(sql, path)
+    return lake.export(sql, path, rows, cut=rows is not None)
 
 
 def fuzzy_problem(sql: str) -> str | None:
     """Matching names inside an analysis query (LIKE, ILIKE, regular expressions, LOWER(col) = ...) hides which rows
     were picked, and on a real lake makes a slow query slower. Names are settled before the script, with
     `kit lookup` and the analyst; the script filters on the exact values they confirmed."""
-    import sqlglot
-    from sqlglot import exp
     try:
-        tree = sqlglot.parse_one(sql)
-    except sqlglot.errors.ParseError:
+        tree, _ = datalake.parse(sql)
+    except datalake.LakeError:
         return None                                # the SQL guard reports what is wrong with it
     kinds = [k for k in (getattr(exp, n, None) for n in ("Like", "ILike", "RegexpLike", "RegexpILike", "SimilarTo"))
              if k]

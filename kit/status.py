@@ -11,7 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-from agent import config, connectors
+from agent import config, connectors, dialects
 from agent.skills import list_skills
 
 from . import broker
@@ -22,6 +22,8 @@ READY, ANALYST, ADMIN = "ready", "needs the analyst", "needs the kit's administr
 
 def source_state(conn, broker_is: str) -> tuple[str, str]:
     """(state, what to say) for one connector, from its settings and local files only."""
+    if dialects.problem(conn):
+        return ADMIN, dialects.problem(conn).split(": ", 1)[1]
     if conn.kind == "odbc" and importlib.util.find_spec("pyodbc") is None:
         return ADMIN, "the pyodbc package is not installed in the kit's Python"
     if conn.kind == "sqlite":
@@ -30,7 +32,7 @@ def source_state(conn, broker_is: str) -> tuple[str, str]:
         if missing:
             return ADMIN, f"no local data for {', '.join(missing)} (run scripts/setup_local.py in the kit)"
     if conn.needs_login and broker_is == "old":
-        return ANALYST, ("the broker was started before the kit was updated, so it cannot give the code that approves a "
+        return ANALYST, ("the broker was started before the kit was updated, so it cannot take the approval for a "
                          "run: it must be restarted")
     if conn.needs_login and broker_is == "off":
         return ANALYST, "needs your sign-in: the broker is not running"
@@ -108,7 +110,7 @@ def sign_in_steps(sources: list[str], workspace: Path, command: str, restart: bo
             "Do this in **your own terminal**: a new terminal window, or a VS Code terminal you open yourself "
             "(Terminal > New Terminal), not the one I use.",
             *(["First stop the broker that is open: press Ctrl+C in its window. It was started before the kit was "
-               "updated and cannot give the code that approves a run."] if restart else []),
+               "updated and cannot take the approval for a run."] if restart else []),
             f"1. Run this (it works from any folder: it names this workspace's kit.py in full): `{full} broker`",
             f"2. Enter your user ID and password for {', '.join(sources)} when it asks (the password does not show "
             f"as you type). You should see `Broker ready for {workspace} (sources: ...)`.",

@@ -29,7 +29,9 @@ ABOUT = """Notes every dataset of this connector shares (calendar, units, how da
 ```
 - Built-in kinds live in `agent/connectors/`: `odbc` (pyodbc; UID and PWD come from the analyst's sign-in),
   `mock` (the local mock lake server, `URL`), `sqlite` (a folder of CSVs, `DATA`). Set `DIALECT` to the server's SQL
-  dialect as sqlglot names it (e.g. trino, tsql, oracle, postgres): queries are read and row limits written in it.
+  dialect: trino, tsql (SQL Server), oracle, postgres, teradata, snowflake, hive, impala, db2, databricks, bigquery and
+  others sqlglot knows. The agent is told to write in it, and every query is read, checked and limited in it, so a wrong one makes
+  good queries fail. An unknown name is reported by `kit status`; with none set, queries are read as standard SQL.
   Use `custom` only when none fits: `KIND = "custom"` and `connector.py` itself defines `connect(connector, login)`,
   `list_datasets(connector, login)` and optionally `partitions(connector, dataset, column, login)`,
   `limit_sql(sql, n)`, `source(connector)`. Read-only, always.

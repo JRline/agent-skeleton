@@ -23,7 +23,7 @@ CONNECTION_STRING = "DRIVER={Lake ODBC Driver};SERVER=lake.example.internal;PORT
 LOGIN_KEYWORDS = ("UID", "PWD")   # or ("User", "Password"), as the driver documents
 LOGIN_QUOTING = "plain"           # "plain": UID=user;PWD=pass (default); "braces": UID={user};PWD={pass}, only for
                                   # drivers that support it (then a ; or } in the password is safe)
-DIALECT = "trino"                 # the server's SQL dialect as sqlglot names it (trino, tsql, oracle, postgres, ...)
+DIALECT = "trino"                 # the server's SQL: trino, tsql, oracle, postgres, impala, db2, ... (docs/extensions.md)
 
 ABOUT = """
 Notes every dataset of this connector shares (calendars, units, how dates work).

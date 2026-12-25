@@ -60,8 +60,8 @@ sys.exit(cli.main())
 # every permission mode (an "ask" rule outranks an allow rule, auto mode and accepting edits). Ways round the script are
 # denied outright. The rules match the command as the agent types it, so they cover each way to call Python in both
 # shells; they catch slips, not intent: the broker's approval (kit/approval.py) is what cannot be talked round.
-SAFE_VERBS = ("status", "skills", "describe", "find", "check", "new", "page")
-DATA_VERBS = ("run", "lookup", "profile", "explore", "start", "brief")      # start and brief read data with --lookup/--profile
+SAFE_VERBS = ("status", "skills", "describe", "find", "check", "new", "page", "start", "brief", "lookup", "profile")
+DATA_VERBS = ("run",)      # the only verb that sends a query, after the analyst's yes
 SHELLS, PYTHONS = ("Bash", "PowerShell"), ("python", "python3", "py")
 
 
@@ -75,7 +75,7 @@ CLAUDE_SETTINGS = {
         "ask": _commands(*(f"kit.py {verb}" for verb in DATA_VERBS)) + ["Edit(./runs/**)"],
         "deny": ["Read(./runs/*/results/**)", "Read(./.kit/**)", "Edit(./.kit/**)", "Edit(./.claude/**)",
                  "Edit(./kit.py)", "Edit(./kit-rules/**)", "Edit(./AGENTS.md)", "Edit(./CLAUDE.md)",
-                 "Edit(./runs/*/plan.html)", "Edit(./runs/*/answer.html)", "Edit(./runs/*/checked.json)"]
+                 "Edit(./runs/*/answer.html)", "Edit(./runs/*/checked.json)"]
                 + [f"{shell}(sqlite3:*)" for shell in SHELLS]
                 + _commands("kit.py broker", "kit.py signin-test", "-c", "runs/"),
         "disableAutoMode": "disable",                  # a person approves, not a classifier
@@ -227,8 +227,8 @@ def skill_text(source: str, name: str, front_matter: bool = False) -> str:
     datasets = [d.strip() for d in meta.get("datasets", "").split(",") if d.strip()]
     start = [f"# {name}", "", description, "",
              f'Start with `python kit.py new "<short title>" --skill {name} --request "<the analyst\'s words>"`, '
-             "fill one cell per step below, `python kit.py check <script>` until it passes, send the analyst the plan "
-             "message it prints, then `python kit.py run <script> --plan <code>` once they reply `run <code>`."]
+             "fill one cell per step below, `python kit.py check <script>` until it passes, send the analyst the "
+             "message it prints, then `python kit.py run <script> --plan <code>` once they reply yes."]
     if datasets:
         start.append("Before writing SQL, read " + ", ".join(f"`python kit.py describe {d}`" for d in datasets) + ".")
     head = f"---\nname: {name}\ndescription: {json.dumps(description)}\n---\n" if front_matter else ""

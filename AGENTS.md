@@ -26,8 +26,9 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
 - Synthetic data after a fresh clone: `python scripts/setup_local.py`
 - Make a workspace: `python -m kit init --host cline|claude <folder>` (outside the repo). In it, the agent runs
   `python kit.py status` (setup, data sources, next steps), `python kit.py new "<title>" [--skill <name>]
-  [--request "..."]`, `python kit.py check runs/<folder>/analysis.py` (no data: the checks and the plan the analyst approves),
-  `python kit.py run runs/<folder>/analysis.py --plan <code>`, `python kit.py describe [<dataset>]` and
+  [--request "..."]`, `python kit.py check runs/<folder>/analysis.py` or `check "SELECT ..." --why "<reason>"` (no data: the checks and
+  the queries the analyst says yes to),
+  `python kit.py run [runs/<folder>/analysis.py] --plan <code>` (the only one that sends queries), `python kit.py describe [<dataset>]` and
   `python kit.py skills`; the analyst alone runs `python kit.py broker`.
 - From the repo itself: `python -m kit <verb>` (runs go to `sandbox/runs/`).
 - Mock lake server (closer to production): `python scripts/mock_lake_server.py` (every connector with local data, each
@@ -44,15 +45,19 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
   `extensions/skills/`. Content names no host features.
 - **The script is the analysis.** The agent never runs queries or analysis code outside `kit run`. A script uses
   `run_sql(sql, source)`, `read_input(name)`, pandas and numpy, and ends with one `answer()` call.
-- **Approval before data, after the checks** (the LangGraph agent's order): `kit check` runs every check without
-  touching data and writes the plan to `plan.html` beside the script (steps, each query, each input file, a plan code)
-  with a short chat message pointing to it; `kit run`
-  runs only a script whose current text passed `check` (`checked.json`), and only with `--plan <code>`, the code the
-  analyst sends back to approve that plan.
-- **For a source that needs a sign-in, the broker holds the approval** (`kit/approval.py`): it reads the queries out of
-  the script itself, makes a random one-time code for them, and sends the lake only that plan's queries, for one
-  run. The code is shown in the chat and `plan.html` too (owner's decision, 2026-12-24), so the rule must keep the wait
-  for the analyst's own `run <code>`: never weaken it in `content/card.md`. Never add a way to send such a source a query the broker has not matched to a plan (or written itself: lookups and profiles).
+- **One path for every query: shown, checked, a yes, then sent** (owner's decision, 2026-12-24; `kit/gate.py`). It is the
+  same for the kit's own queries (profile, lookup, scan), a query the agent writes to look around
+  (`kit check "SELECT ..."`, `kit/query.py`) and an analysis script. The checks run first, without touching data; the
+  message for the chat holds the exact SQL; the analyst answers with a plain "yes"; `kit run --plan <code>` is the only
+  command that sends anything. The code ties the yes to that exact text: once, within 30 minutes. Never add a second way
+  to send a query, a separate command for exploring, or an exception for small queries.
+- **What enforces the yes, and what relies on the rule.** The kit refuses a query that was not shown by a check, or that
+  changed since. For a source that needs a sign-in, the broker holds the approval itself (`kit/approval.py`): it takes the
+  queries, makes the one-time code and sends only those, for one run. Neither can see the chat: that the agent waits for
+  the analyst's yes rests on `content/card.md` (never weaken it there) and on the host's own prompt for `kit run`.
+- **Each query is in its source's own SQL dialect** (`agent/dialects.py`, `DIALECT` in `connector.py`): read, checked and
+  limited in it. A query that cannot be read in it is not sent. The kit's own queries are built in it too: never
+  write SQL text for one database into the core.
 - **The script's layout is enforced.** `kit check` refuses a script that drops the layout `kit new` wrote
   (`runner.check_layout`). Each run that answers writes `analysis_standalone.py` (`kit/standalone.py`), which anyone
   can run without the kit; it asks for the sign-in with getpass.
@@ -71,21 +76,22 @@ linked file: only this file is read automatically (by tools that read `AGENTS.md
   and never matched inside analysis SQL (`runner.fuzzy_problem` refuses LIKE and the like). `kit check` enforces it
   (`kit/settle.py`): filter values must be known, open words answered in the docstring's `Names:` lines, and no
   query may pull a dataset at full granularity (rows estimated from the profile and lookups). A larger pull needs
-  the docstring line `Large extract: up to N rows (<reason>)` (at most 1,000,000), shown on the plan page for the
+  the docstring line `Large extract: up to N rows (<reason>)` (at most 1,000,000), shown in the check's message for the
   analyst's approval.
-- **Exploring is part of agreeing the request.** While a name is vague the agent browses with `kit explore`
-  (`kit/explore.py`) as often as it helps: every dictionary, the tables' real columns, a sample of at most 10,000 rows,
-  or every name of a column inside an agreed range (`--where`, up to 31 days). Names and row counts are free; a wider
-  range, or numbers the dataset's file does not declare as names, need the analyst's `run <code>`. Never tighten the rule so that the agent refuses to look in the data dictionary.
+- **Exploring is part of agreeing the request, with no command of its own.** The dataset files give the principles, not
+  everything a source holds. While a name is vague the agent searches the saved dictionaries (`kit find`, `kit/near.py`,
+  sends nothing) and, when that is not enough, writes its own small query like any other. Its result is marked "found in
+  the source, not in the specification" and never feeds an answer. Never tighten the rule so that the agent refuses to look.
+- **The data specification's required filters hold for the kit's own queries too** (`kit/filters.py`): a value from
+  `default_filters` or `--where`, else ask and read nothing. Never write a condition that only satisfies the check.
 - **Replies are marked and readable.** Every agent reply starts with `**[Workflow N/5 · stage]**` or
-  `**[Ad hoc · outside the workflow]**` (`content/rules/01-role.md`); each approval says what to check. The plan and the
-  answer are self-contained HTML pages beside the script (`plan.html` from `kit check`, `answer.html` from `kit run`,
-  `kit/pages.py`): each major step visible, its queries folded under it; the analyst opens them in a browser. Charts
+  `**[Ad hoc · outside the workflow]**` (`content/rules/01-role.md`); each approval says what to check. Only the
+  answer is a page: a self-contained HTML file beside the script (`answer.html` from `kit run`, `kit/pages.py`), each major step visible, its queries folded under it; the analyst opens them in a browser. Charts
   live in `page.json` beside the script, never in the analysis script (bar, barh, stacked, line, pie; hover tips,
   click a legend key to highlight); `kit page` redraws the answer page. Every answered run also writes
   `answer.xlsx` (`kit/excel.py`: an About sheet and one sheet per answer table). Chat
   panes and terminals do not
-  all render tables, so the chat messages stay short and point to the files. Verbs that touch no data may run without asking; `kit run` and script edits always
+  all render tables, so the chat messages use lists and code blocks, and the answer's message points to its files. Verbs that touch no data may run without asking; `kit run` and script edits always
   need the analyst's approval (`kit/hosts.py` `SAFE_VERBS`, `content/rules/01-role.md`).
 - Model-written code runs only through `kit run`: the static check (`pysandbox.check_code` on every cell), the SQL
   pre-check, then an isolated `python -I` child (`kit/_child.py`) with restricted builtins and imports
@@ -162,7 +168,7 @@ Synthetic local data comes from the connector's optional `sample.py` (git-ignore
   (docs/agent_kit.md §9); bring a module back from `langgraph-prototype` only when a stage needs it.
 
 ## Status (2026-12-08)
-- Built: `kit start / profile / status / brief / new / check / run / page / describe / find / lookup / explore / skills /
+- Built: `kit start / profile / status / brief / new / check / run / page / describe / find / lookup / skills /
   broker / init / install`; a Cline-only rule (`content/host_rules/cline.md`) for fewer clicks; the answer template with `field_allowed`; the login
   broker; host adapters for Cline and Claude Code (`kit/hosts.py`, rules in `content/rules/`, skills rendered from
   `extensions/skills/`). All unit tests pass (`tests/test_kit.py` and the data-access tests).

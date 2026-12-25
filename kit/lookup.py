@@ -2,7 +2,7 @@
 
 `kit find` reads the documentation; real dimensions (products, books, desks) are rarely documented in full. An
 analyst would open the data dictionary; the agent runs this. It is one small query the kit writes itself (never
-the agent): the distinct values of the column's hierarchy path (`division > business_line > product`), with the
+the agent), sent after the analyst's yes like any other: the distinct values of the column's hierarchy path (`division > business_line > product`), with the
 dataset's default filters, from the dataset or from the dimension view its documentation names (`dictionary:`).
 Names only, never amounts. The values are kept for a day (`.kit/lookups/`), so asking about another word in the
 same column reads nothing more. Matching the analyst's words happens here in Python (exact, initials, shared word,
@@ -17,13 +17,13 @@ from pathlib import Path
 
 from agent import connectors, datalake
 
-from . import names, private_folder, runner
+from . import filters, gate, names, private_folder
 
 FRESH_S = 24 * 3600
 SHOWN = 20
 
 
-def build(dataset: str, column: str) -> tuple[str, list[str], str]:
+def build(dataset: str, column: str, where: list[str] | None = None) -> tuple[str, list[str], str]:
     """The lookup query for one dimension column: (sql, the hierarchy path it selects, the dataset it reads)."""
     found = connectors.datasets()
     ds = found.get(dataset)
@@ -37,28 +37,24 @@ def build(dataset: str, column: str) -> tuple[str, list[str], str]:
     if source is None:
         raise ValueError(f"{dataset} names {ds.dictionary} as its dictionary, which is not an enabled dataset: "
                          "tell the kit's administrator.")
-    group = list(levels)
-    for options in source.required:          # a required filter with no default value: split by it, never filter
-        cols = [c for c in options if c != "GROUP BY"]
-        if any(re.search(rf"\b{re.escape(c)}\b", source.defaults, re.I) for c in cols) or set(cols) & set(levels):
-            continue
-        if "GROUP BY" not in options:
-            raise ValueError(f"{source.name} needs a filter on {' or '.join(cols)} with no default value: the kit's "
-                             "administrator adds one to its default_filters.")
-        group.append(cols[0])
-    where = f" WHERE {source.defaults}" if source.defaults else ""
-    sql = f"SELECT {', '.join(levels)} FROM {source.name}{where} GROUP BY {', '.join(group)}"
+    limits = filters.clause(source, where, listed=levels)      # raises when a required filter has no value
+    sql = (f"SELECT {', '.join(levels)} FROM {source.name}" + (f" WHERE {limits}" if limits else "")
+           + f" GROUP BY {', '.join(levels)}")
     datalake.check_required_filters(sql, datalake.required_filters())
     return sql, levels, source.name
 
 
-def values(dataset: str, column: str, state: Path, refresh: bool = False) -> tuple[list[list[str]], list[str], dict]:
+def values(dataset: str, column: str, state: Path, refresh: bool = False,
+           where: list[str] | None = None) -> tuple[list[list[str]], list[str], dict]:
     """The distinct hierarchy paths for a column (from the cache when fresh) and how they were read."""
     import pandas as pd
-    sql, levels, source = build(dataset, column)
+    try:
+        sql, levels, source = build(dataset, column, where)
+    except filters.NeedsFilter as e:
+        raise filters.explain(e, connectors.datasets()[dataset], state) from None
     from . import profile
     whole = profile.dictionary(state, dataset)       # today's profile cached the whole dictionary: no query
-    if whole is not None and set(levels) <= set(whole.columns):
+    if not refresh and whole is not None and set(levels) <= set(whole.columns):
         rows = sorted(whole[levels].drop_duplicates().values.tolist())
         return rows, levels, {"sql": "(the data dictionary cached by today's profile)", "source": source,
                               "seconds": 0, "at": profile.cached(state, dataset)["at"], "cached": True}
@@ -67,9 +63,11 @@ def values(dataset: str, column: str, state: Path, refresh: bool = False) -> tup
     stem = f"{dataset}__{levels[-1]}"
     path, meta_path = folder / f"{stem}.csv", folder / f"{stem}.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    if source != dataset and any(q in gate.asked for q in profile.queries(dataset)):
+        raise gate.Waits("read from the data dictionary once the analyst has said yes to it.")   # no second query for it
     if refresh or meta.get("sql") != sql or time.time() - meta.get("at", 0) > FRESH_S or not path.is_file():
         started = time.monotonic()
-        runner.send(sql, path, made={"kind": "lookup", "dataset": dataset, "column": column})
+        gate.send(sql, path)
         meta = {"sql": sql, "at": time.time(), "source": source, "seconds": round(time.monotonic() - started, 2)}
         meta_path.write_text(json.dumps(meta), encoding="utf-8")
     df = pd.read_csv(path, dtype=str, keep_default_na=False)[levels].drop_duplicates()
@@ -119,8 +117,8 @@ def _under(rows: list[list[str]], levels: list[str], under: tuple[str, str]) -> 
 
 
 def report(dataset: str, column: str, terms: list[str], state: Path, table, refresh: bool = False,
-           under: tuple[str, str] | None = None, log=None) -> str:
-    rows, levels, meta = values(dataset, column, state, refresh)
+           under: tuple[str, str] | None = None, log=None, where: list[str] | None = None) -> str:
+    rows, levels, meta = values(dataset, column, state, refresh, where)
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(meta["at"]))
     lines = [f"Looked up {' > '.join(levels)} of {dataset} in the data: {len(rows):,} {levels[-1]} paths (read from "
              f"{meta['source']} at {when}; kept for a day, `--refresh` reads again). Names only, no amounts.", "",

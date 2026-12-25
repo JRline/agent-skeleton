@@ -20,7 +20,7 @@ read names and level counts there; one of up to 20,000 rows is cached whole by t
 is checked against it with no query) and `dates` (one row per split and date loaded: `kit profile` reads the first
 and latest dates there, and `kit check` then refuses MIN/MAX of the date column in scripts). Without them, the
 profile reads nothing unless the analyst allows `kit profile <dataset> --scan`: one aggregate pass within the
-default filters, kept a day. Judge it per dataset: a scan once a day beats a script sending MAX(date) on every
+required filters, kept a day. Judge it per dataset: a scan once a day beats a script sending MAX(date) on every
 run, but a view beats both.
 
 Keep the front matter keys and the headings in this order. `description` is what `kit describe` lists: one line.
@@ -68,6 +68,13 @@ it has seen, so list the small levels' values in the documentation with backtick
 **Linked detail views.** When a detail dataset (e.g. by counterparty) breaks down a summary one, give it a
 `### Linked to <summary>` section: the shared key columns, the summary's filters under which the two sum to the same
 figure, and what the detail does not hold. Skills join only on those keys and check the reconciliation.
+
+**Required filters hold everywhere.** A script's query is refused without them, and so is every query the kit writes
+itself (`lookup`, `profile --scan`) or the agent writes to look around. There a filter with no value in `default_filters` is asked for (`NEEDS A
+FILTER`, answered with `--where "<column>=<value>"`), also when the file allows `(or GROUP BY)`: give each a default
+where one value is right for most questions. Only a comparison with a value counts: not a column matched with itself,
+not `<>` or NOT, not one branch of an OR. If a `dictionary` or `dates` view must be filtered too (it is partitioned, for
+example), give that view's own file `required_filters` and `default_filters`: the kit reads it without `--where`.
 
 ## Rules
 

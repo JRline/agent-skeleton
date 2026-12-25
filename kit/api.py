@@ -17,7 +17,7 @@ from agent import config, connectors, datalake
 from agent.skills import get_skill, list_skills
 
 from . import private_folder
-from . import approval, brief as _brief, broker, lookup as _lookup, names, settle, pages, runner, \
+from . import approval, brief as _brief, broker, gate, lookup as _lookup, names, near, pages, query, runner, settle, \
     session as _session, standalone, start as _start, status as _status
 
 
@@ -100,12 +100,7 @@ def scaffold(title: str, skill=None, request: str = "", names_lines: list[str] |
 
 RULE = "-" * 40               # brackets the text the agent sends the analyst as written
 MARK_APPROVE = "**[Workflow 3/5 · Script: approve the queries]**"
-CHECKLIST = ["- Your words became the data names you meant (the table at the top).",
-             "- The dates or period in the filters are the ones you asked about (and the fiscal year holds them).",
-             "- The slice (entity, division, ...) and the measure are the ones you mean.",
-             "- The dataset's required business filters are there (see `kit describe <dataset>`).",
-             "- The steps compute what you asked, in that order."]
-PLAN_FILE, ANSWER_FILE = pages.PLAN, pages.ANSWER   # beside the script: the pages the analyst opens in a browser
+ANSWER_FILE = pages.ANSWER   # beside the script: the page the analyst opens in a browser
 CHECKED = "checked.json"     # beside the script: the fingerprint of the version that last passed `kit check`
 
 
@@ -113,8 +108,7 @@ def check(script: str) -> dict:
     """Check a script without running it or touching any data: the code check and every query's SQL check, then
     the plan the analyst approves (each query with its source, each input file). The order is the LangGraph
     agent's: a problem goes back to the agent first, and the analyst only approves a script that passed.
-    The plan goes to plan.html beside the script, a page the analyst reads in a browser (steps, with each query's
-    SQL and filters folded under it); the chat message only points to it."""
+    The message it prints holds every query in full: the analyst approves them in the chat with a yes."""
     path = Path(script).resolve()
     text = path.read_text(encoding="utf-8")
     problems = runner.check_script(text) + runner.check_layout(text, _skill_steps(text))
@@ -151,41 +145,49 @@ def check(script: str) -> dict:
     steps = runner.plan(text)
     settle.claim(text, state_dir(), rel)
     (path.parent / CHECKED).write_text(json.dumps({"sha": runner.sha(text), "code": None if windowed else code}), encoding="utf-8")
-    plan_file = path.parent / PLAN_FILE
     reused = {s["text"]: r["run"] for s in steps if s["op"] == "run_sql" and s["literal"]
               for r in [runner.reusable(path.parent, s["text"])] if r}
-    big = ([f"- **Large extract: up to {limit:,} rows** ({extract}). It reads far more from the lake than an "
-            "analysis does: approve it only if you need the detail."] if extract else [])
-    plan_file.write_text(pages.plan_page(text, steps, code, rel, big + CHECKLIST + _extra_checks(steps), MARK_APPROVE,
-                                         reused, notice=f"Up to {limit:,} rows: {extract}. This plan reads far more "
-                                         "than an analysis; approve it only if you need the detail." if extract else ""),
-                         encoding="utf-8")
-    queries = [s for s in steps if s["op"] == "run_sql" and s["text"] not in reused]
+    lines = [f"CHECK PASSED: {rel}. Nothing has run yet.",
+             "Send the analyst the message between the lines, exactly as written, as your whole reply, and stop.",
+             RULE, *_script_message(text, steps, reused, limit if extract else 0, extract), RULE,
+             f"Only when the analyst's reply says yes: {COMMAND} run {rel} --plan {code}",
+             "Any other reply is not a yes. An edit of the script needs a new check and a new yes."
+             + (" The code works once, within 30 minutes." if windowed else "")]
+    _session.update(state_dir(), stage=3, script=rel, state="check passed; waiting for the analyst's yes")
+    return {"ok": True, "plan": steps, "code": code, "report": "\n".join(lines)}
+
+
+def _script_message(text: str, steps: list[dict], reused: dict[str, int], limit: int, extract: str) -> list[str]:
+    """What the analyst approves in the chat: their words as data names, then every query as the script holds it."""
+    queries = [s for s in steps if s["op"] == "run_sql"]
+    new = [s for s in queries if s["text"] not in reused]
+    inputs = [s["text"] for s in steps if s["op"] == "read_input"]
+    out = [f"{MARK_APPROVE} Nothing has read any data yet."]
+    if limit:
+        out += ["", f"**Large extract: up to {limit:,} rows** ({extract}). It reads far more than an analysis does: approve it "
+                "only if you need the detail."]
+    words = settle.parse(text)
+    if words:
+        out += ["", "Your words, as the data names them:", *(f"- {w} → {became}" for w, became in words.values())]
+    for i, s in enumerate(new, 1):
+        sql = s["text"] if s["literal"] else s.get("template") or s["text"]
+        out += ["", f"{i}. {s['title']}, on `{s.get('source') or 'its source'}`:", "```sql", sql, "```"]
+        if not s["literal"]:
+            out.append("Each `{...}` is a value (a number, a date or a name) filled in from an earlier step.")
+    if not new:
+        out += ["", "It sends no new query."]
+    if reused:
+        out += ["", f"{len(reused)} earlier result{'s' * (len(reused) != 1)} reused, nothing sent for "
+                f"{'them' if len(reused) > 1 else 'it'}."]
+    if inputs:
+        out += ["", f"It reads the input file{'s' * (len(inputs) != 1)} {', '.join(inputs)}."]
     waiting = [c["title"].split(":")[0] for c in runner.split_cells(text)[1:]
                if not runner._written(c["code"]) and c["title"].lower() != "answer"]
-    sources = sorted({s.get("source") or "?" for s in queries})
-    inputs = [s for s in steps if s["op"] == "read_input"]
-    new = "new " if reused else ""            # "new" only means something beside "reused"
-    reads = ([f"{len(queries)} {new}quer{'y' if len(queries) == 1 else 'ies'} on {', '.join(sources)}"] if queries else []) \
-        + ([f"{len(reused)} earlier result{'s' * (len(reused) != 1)} reused"] if reused else []) \
-        + ([f"{len(inputs)} input file{'s' * (len(inputs) != 1)}"] if inputs else [])
-    lines = [f"CHECK PASSED: {rel}. Nothing has run yet. Plan written to {_display(plan_file)}.",
-             "Send the analyst the message between the lines below, exactly as written, and wait for their reply.",
-             RULE, f"{MARK_APPROVE} Nothing has read any data yet.", "",
-             f"The plan is in `{_display(plan_file)}` "
-             f"({', '.join(reads) or 'it reads no data'}"
-             + (f"; it runs the written steps only: {' and '.join(waiting)} "
-                f"wait{'s' * (len(waiting) == 1)} for their result" if waiting else "")
-             + f"). {open_hint(plan_file)} Each step shows what it reads; "
-             "click a query to see its SQL and filters. Check them and the list at the end.", "",
-             *([f"This plan includes a large extract: up to {limit:,} rows ({extract}).", ""] if extract else []),
-             f"**To approve:** Reply `run {code}` to run it, or tell me what to change.", RULE,
-             f"Stop here and wait. Only when the analyst replies `run {code}`: {COMMAND} run {rel} --plan {code}",
-             *(["This code works once, within 30 minutes: every run needs a new check."] if windowed else []),
-             "When the command's approval prompt appears, the analyst checks that its --plan code is the one they sent."]
-    _session.update(state_dir(), stage=3, script=rel,
-                    state=f"check passed; waiting for the analyst's `run {code}`")
-    return {"ok": True, "plan": steps, "code": code, "file": str(plan_file), "report": "\n".join(lines)}
+    if waiting:
+        out += ["", f"It runs the written steps only: {' and '.join(waiting)} wait{'s' * (len(waiting) == 1)} for their result."]
+    what = "these queries" if len(new) > 1 else "this query" if new else "this script"
+    return out + ["", "Check the names, the dates, the slice and the measure in the filters.", "",
+                  f"**To approve:** reply `yes` and I run exactly {what}. Or tell me what to change."]
 
 
 def _broker_steps() -> str:
@@ -202,7 +204,7 @@ def _broker_steps() -> str:
 def _propose(text: str, rel: str) -> tuple[str | None, str | None]:
     """Give the broker the script's queries: (the one-time code it made for them, None), or (None, why it did not)."""
     if broker.state_of(state_dir()) == "old":
-        return None, ("The broker was started before the kit was updated, so it cannot give the code that approves this "
+        return None, ("The broker was started before the kit was updated, so it cannot take the approval for this "
                       "run. The analyst must restart it.")
     reply = broker.send(state_dir(), {"op": "plan", "text": text, "script": rel})
     if reply is None:
@@ -212,12 +214,6 @@ def _propose(text: str, rel: str) -> tuple[str | None, str | None]:
         return None, ("The broker did not accept this plan: " + reply["error"] + " If a connector or dataset changed "
                       "since the broker started, ask the analyst to restart it (Ctrl+C, then the same command).")
     return reply["code"], None
-
-
-def _extra_checks(steps: list[dict]) -> list[str]:
-    extra = ["- The input files are the ones you mean."] if any(s["op"] == "read_input" for s in steps) else []
-    return extra + (["- A query completed when the script runs is checked again by the kit then."]
-                    if any(s["op"] == "run_sql" and not s["literal"] for s in steps) else [])
 
 
 def open_hint(path: Path) -> str:
@@ -245,7 +241,7 @@ header = pages.header
 
 def run(script: str, plan: str | None = None, fresh: bool = False) -> dict:
     """Run a script that passed `kit check` as it is now (checked again inside); the record and the report.
-    `plan` is the code the analyst sent back: it ties the run to the plan they saw. For a source that needs a sign-in
+    `plan` is the code `check` printed: it ties the analyst's yes to the script they saw. For a source that needs a sign-in
     only the broker knows the code, and only the broker decides (kit/approval.py)."""
     path = Path(script).resolve()
     stamp = path.parent / CHECKED
@@ -256,15 +252,14 @@ def run(script: str, plan: str | None = None, fresh: bool = False) -> dict:
                          "send the analyst the message it prints, then wait for their reply.")
     code, approved = (plan or "").strip().lower(), None
     if not code or (checked["code"] and code != checked["code"]):
-        raise ValueError(f"`{COMMAND} run` needs `--plan <code>`, the code in the analyst's reply to the plan "
-                         f"message from `{COMMAND} check`. Send them that message and wait for `run <code>`.")
+        raise ValueError(f"`{COMMAND} run` needs `--plan <code>`, the code `{COMMAND} check` printed "
+                         "for this script. Send the analyst its message and run only after their yes.")
     if not checked["code"]:
         reply = broker.send(state_dir(), {"op": "begin", "code": code, "sha": sha})
         if reply is None or not reply["ok"]:
             raise ValueError("Nothing ran: " + (reply["error"] if reply else "the broker is not running, so the code "
                              "it gave is gone: ask the analyst to start it in their own terminal.") +
-                             f" Run `{COMMAND} check` again, send the analyst its message, and use the code they reply "
-                             "with.")
+                             f" Run `{COMMAND} check` again, send the analyst its message, and wait for their yes.")
         approved = reply["run"]
     try:
         record = runner.run(path, fresh, approved)
@@ -356,10 +351,15 @@ def find(terms: list[str]) -> str:
     """What the analyst's words mean in the data: glossary and documentation matches for each term, and whether to
     use one, ask, or say it is not there (kit/names.py). Documentation only: never data rows."""
     results = names.find(terms, runs_dir().parent)
+    asked = names.norm((_session.load(state_dir()) or {}).get("request") or "")
     for r in results:
+        if r["verdict"] == "NOT FOUND" and asked and names.norm(r["term"]) not in asked:
+            continue            # the agent's own other word for a vague name: not the analyst's, so nothing to settle
         _note(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
               r["hits"][0]["how"] if r["hits"] else "")
-    return names.report(results, runner.markdown_table)
+    text = names.report(results, runner.markdown_table)
+    vague = [r["term"] for r in results if r["verdict"] != "USE"]
+    return text + ("\n\n" + near.browse(vague, state_dir(), runs_dir().parent, runner.markdown_table) if vague else "")
 
 
 def _note(term: str, verdict: str, candidates: list[str], how: str) -> None:
@@ -368,7 +368,8 @@ def _note(term: str, verdict: str, candidates: list[str], how: str) -> None:
     settle.record(state_dir(), term, verdict, candidates, how)
 
 
-def lookup(dataset: str, column: str, terms: list[str], refresh: bool = False, under: str | None = None) -> str:
+def lookup(dataset: str, column: str, terms: list[str], refresh: bool = False, under: str | None = None,
+           where: list[str] | None = None) -> str:
     """The values a dimension has in the data, matched against the analyst's words (kit/lookup.py). Reads data (one
     small query the kit writes, names only), so the analyst approves it like a run."""
     node = None
@@ -377,48 +378,86 @@ def lookup(dataset: str, column: str, terms: list[str], refresh: bool = False, u
         if not sep or not value.strip():
             raise ValueError(f"--under {under!r}: write <level>=<value>, e.g. division=<a division>.")
         node = (level.strip(), value.strip())
-    return _lookup.report(dataset, column, terms, state_dir(), runner.markdown_table, refresh, node, log=_note)
+    show = lambda *_: _lookup.report(dataset, column, terms, state_dir(), runner.markdown_table, refresh, node, log=_note,
+                                     where=where)
+    return _asking("lookup", show, [dataset, column, terms, refresh, under, where],
+                   f"To see which names {dataset}.{column} holds")
 
 
 def brief(request: str, extra_names: list[str] | None = None, lookups: list[str] | None = None) -> str:
     """Setup, skills, datasets, the request's names and any lookups in one command (kit/brief.py): one click where
     the host asks for each command."""
-    return _brief.brief(request, extra_names or [], lookups or [], runs_dir(), state_dir(), COMMAND,
-                        runner.markdown_table, describe, skills, log=_note)
+    show = lambda *_: _brief.brief(request, extra_names or [], lookups or [], runs_dir(), state_dir(), COMMAND,
+                                   runner.markdown_table, describe, skills, log=_note)
+    return _asking("brief", show, [request, extra_names, lookups], "To match your words with the names in the data")
 
 
 def start(request: str, extra_names: list[str] | None = None, lookups: list[str] | None = None,
           skill: str | None = None, profile: bool = False) -> str:
     """The fixed first command of an analysis: opens a session and prints only what this request needs, layer by
     layer (kit/start.py). Again with the same request: adds names or lookups to the same session."""
-    return _start.start(request, extra_names or [], lookups or [], skill, runs_dir(), state_dir(), COMMAND,
-                        runner.markdown_table, log=_note, profile=profile)
+    show = lambda *_: _start.start(request, extra_names or [], lookups or [], skill, runs_dir(), state_dir(), COMMAND,
+                                   runner.markdown_table, log=_note, profile=profile)
+    return _asking("start", show, [request, extra_names, lookups, skill, profile],
+                   "To see which names and dates the data holds (no amounts)")
 
 
-def profile(dataset: str, refresh: bool = False, scan: bool = False) -> str:
+def profile(dataset: str, refresh: bool = False, scan: bool = False, where: list[str] | None = None) -> str:
     """A dataset's shape from its small views: members per level and the dates loaded (kit/profile.py). Reads data
     (two small aggregate queries on the views, never the fact table), so the analyst approves it like a lookup."""
     from . import profile as _profile
-    return _profile.report(dataset, _profile.read(dataset, state_dir(), refresh, scan), runner.markdown_table)
+    if where and not scan:
+        raise ValueError("--where goes with --scan: the small views are read whole.")
+    show = lambda *_: _profile.report(dataset, _profile.read(dataset, state_dir(), refresh, scan, where),
+                                      runner.markdown_table)
+    return _asking("profile", show, [dataset, refresh, scan, where],
+                   f"To see which names and dates {dataset} holds (no amounts)")
 
 
-def explore(terms: list[str], dataset: str | None = None, column: str | None = None, plan: str | None = None,
-            where: list[str] | None = None) -> str:
-    """Look around while the request is vague (kit/explore.py): names in every dictionary, a table's columns, a
-    column's values (in the range `where` gives). Reads names and counts only; a wide range or a column that may hold
-    amounts needs `plan`, the code the analyst sent back."""
-    from . import explore as _explore
-    if column and not dataset:
-        raise ValueError("--column needs --in <dataset>.")
-    if where and not column:
-        raise ValueError("--where goes with --in <dataset> --column <column>.")
-    if plan and not column:
-        raise ValueError("--plan goes with --in <dataset> --column <column>, as in the command explore printed.")
-    if column:
-        return _explore.column(dataset, column, terms, state_dir(), runner.markdown_table, COMMAND, plan, where)
-    if dataset and not terms:
-        return _explore.describe(dataset, state_dir(), runner.markdown_table)
-    return _explore.search(terms, state_dir(), runs_dir().parent, runner.markdown_table, dataset)
+def propose(sql: str, why: str = "") -> dict:
+    """`kit check "SELECT ..."`: check one query the agent wrote to look around (kit/query.py) and show it to the
+    analyst for a yes. Sends nothing; the same query answered today prints its saved result instead."""
+    gate.asked.clear()
+    sql = query.clean(sql)
+    found = query.problem(sql, state_dir())
+    if found:
+        return {"ok": False, "report": f"CHECK FAILED: this query. Nothing was sent.\n  ! {found}\nFix it and check again."}
+    try:
+        return {"ok": True, "report": query.report(sql, state_dir(), runner.markdown_table)}
+    except gate.Waits:
+        return {"ok": True, "report": _waiting("", {"verb": "check", "args": [sql, why]}, why, {sql: query.notes(sql)})}
+
+
+def _waiting(text: str, again: dict, why: str = "", notes: dict | None = None) -> str:
+    """A command's text, with the queries it still needs a yes for at the end."""
+    if not gate.asked:
+        return text
+    try:
+        return text + gate.message(state_dir(), COMMAND, again, why, notes)
+    except ValueError as e:
+        return text + f"\n\nQUERY WAITS: nothing was sent.\n  ! {e}" + _broker_steps()
+
+
+def _asking(verb: str, call, args: list, why: str) -> str:
+    """Run a command that may need the kit's own queries: what it can say now, then the queries that wait for a yes."""
+    gate.asked.clear()
+    try:
+        text = call(*args)
+    except gate.Waits:
+        text = f"{verb.upper()}: nothing was read yet."
+    return _waiting(text, {"verb": verb, "args": args}, why)
+
+
+def approved(plan: str) -> str:
+    """`kit run --plan <code>` without a script: the analyst said yes to the queries shown last. Repeats the command
+    that asked, now allowed to send exactly those."""
+    again = gate.use(state_dir(), plan)
+    try:
+        if again["verb"] == "check":
+            return propose(*again["args"])["report"]
+        return {"start": start, "brief": brief, "lookup": lookup, "profile": profile}[again["verb"]](*again["args"])
+    finally:
+        gate.close(state_dir())
 
 
 def card(options: list[str]) -> str:

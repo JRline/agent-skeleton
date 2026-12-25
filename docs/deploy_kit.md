@@ -130,13 +130,14 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 2. **Check the rule is on.** In Cline's rules popover (under the chat box), `00-kit.md` should be
    listed and switched on. A quick test: ask a question; the first command must be `kit.py start ... --profile` and
    each reply must start with `[Workflow N/5 · ...]`.
-3. **Auto-approve.** The approvals follow the LangGraph agent's: you approve writing code and reading data, and
-   you approve a run only after the kit has checked it and the agent has shown you its queries.
+3. **Auto-approve.** You approve each query in the chat with a yes, after the kit has checked it and the agent has shown
+   you its SQL. The kit cannot see the chat, so Cline's own prompt on `kit.py run` is the second look:
    - Keep **"Edit files"** set to ask: each script edit is shown to you as a diff.
-   - Keep **"Execute all commands"** off: `kit.py run`, the step that reads data, must always ask.
-   - **"Execute safe commands"** may be on, if your Cline version has it: the rules tell the agent that only
-     `kit.py status / skills / describe / check / new` are safe (they touch no data), so those run without asking.
-     With it off, you approve those too; nothing else changes.
+   - Keep **"Execute all commands"** and **YOLO mode** off: `kit.py run`, the only command that sends queries, must
+     always ask. With either on, only the working rule makes the agent wait for your yes.
+   - **"Execute safe commands"** may be on, if your Cline version has it. The model itself judges which commands are
+     safe; the rule tells it that every `kit.py` command except `run` sends no query. If you ever see a `kit.py run`
+     go through without a prompt, switch this off too.
    - Keep reads of project files set to ask if you can: the agent needs no file reads (the commands print
      everything), so a read request shows it has gone off the procedure. `.clineignore` hides the results and the
      broker files in any case.
@@ -153,8 +154,8 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 - **A new question: a new Cline task.** Type the question; the agent's first command is `kit.py start ... --profile`. Approve
   it; the agent shows what your words mean in the data and asks about anything open.
 - After each step the agent offers the next options (the session card at the end of every kit output). Pick one.
-- You approve: any lookup of names in the data, the script edit, then `run <code>` after reading `plan.html` (the code
-  is in the chat and at the end of that page).
+- You say yes to each message that shows queries: usually one for names and dates at the start (saved for a day), one for
+  the script, and one for each extra look in the data. You also approve the script edit.
 - A follow-up on the same analysis (other dates, another breakdown, a drill-down) stays in the same task. A
   different question goes to a new task: the conversation would otherwise carry the last analysis's names and
   dates into it. The agent says so if you ask one in the old task.
@@ -182,31 +183,28 @@ it again in its window and retries that query once. The broker writes results on
 lookup and profile caches (`.kit/lookups/`, `.kit/profiles/`), and only for checked read-only SELECTs. Without it, a query on a source that needs a login fails with a message saying to
 start it. The agent must not start the broker. Refuse if it asks to run it.
 
-**Approving a run.** For a source that needs a login, `kit.py check` sends the script to the broker, which reads the
-queries out of it and makes a one-time code. The code is on the `To approve` line in the chat, at the end of `plan.html`
-and in the broker's window. Read the queries (in `plan.html`, laid out with their filters, or in the window), then reply
-`run <code>` in the chat.
+**Approving queries.** It works the same for every query, whoever wrote it: the kit's own small ones for names and dates,
+one the agent writes to look around, and the script's. The chat message shows the exact SQL. Read it, then reply `yes`, or
+say what to change. Behind the scenes the kit ties your yes to that text with a one-time code, which the agent passes on;
+you never type it.
 
-- The broker must be running before `kit.py check`. If it is not, the check says `CHECK WAITS`.
-- A code works once, for that version of the script, within 30 minutes. A re-run, an edit or a restarted broker needs
-  a new check and a new code. After five wrong codes the broker drops every waiting plan.
-- During the run the broker sends only the queries it showed. In a query with `{values}`, only the values may differ,
-  and each must be a number, a date or a name.
-- `check` refuses SQL it cannot read in advance (`run_sql(sql)` with a variable): the agent writes it in the call.
-- Name lookups, profiles and exploring need no code: the broker writes those small queries itself. The exceptions are
-  a range over 31 days, a column of numbers the dataset's file does not declare as names (it may be an amount), and an
-  undeclared column with no range: `kit.py explore` shows that query and waits for your `run <code>`. Your tool still asks you
-  before the command.
-- **Not sure of a name?** Say so ("something like the hedge fund book"). The agent then explores the data dictionaries
-  with `kit.py explore` and offers likely names; you choose. Exploring never shows amounts. Its light profile reads at
-  most 10,000 rows of a table, so the server can stop early. Once a date is agreed it can also list every name in a
-  column on that date (up to 31 days), which reads those days; there is no time limit except your driver's own.
-- A source without a login needs no broker: its code belongs to the script's text and works until you change it.
+- For a source that needs a login the broker holds this itself: it must be running before the check (otherwise
+  `CHECK WAITS`), it lists the same queries in its window, and it sends only those.
+- A yes covers only the queries in that message, once, within 30 minutes. A re-run, an edit or a restarted broker needs
+  a new check and a new yes. After five wrong codes the broker drops everything that waits.
+- In a script's query with `{values}`, only the values may differ, and each must be a number, a date or a name. `check`
+  refuses SQL it cannot read in advance (`run_sql(sql)` with a variable): the agent writes it in the call.
+- **Not sure of a name?** Say so ("something like the hedge fund book"). The agent searches the saved data dictionaries,
+  and can write a small query to look in the source itself, also in columns the data specification leaves out. It shows
+  you that query like any other, points out amounts and long date ranges, brings back at most 5,000 rows, and you choose
+  the name. The filters the data specification requires hold here too: when one has no value, it asks you.
+- A query has no time limit except your driver's own.
+- A source without a login needs no broker; the kit's own file holds the approval.
 
-**What keeps the approval yours.** The agent can read the code, so the kit cannot prove that you replied before a run.
-Two things do: the rule, which makes the agent stop after the check and wait for your `run <code>`, and your tool's own
-prompt before `kit.py run`. Keep "Execute all commands" off, and refuse a `kit.py run` you did not reply to. The broker
-still sends only the queries of the plan, once.
+**What keeps the approval yours.** The kit and the broker make sure that a query is sent only as it was shown to you,
+once. They cannot see the chat, so they cannot prove that you said yes. Two things do that: the rule, which makes the
+agent stop and wait, and your tool's own prompt before `kit.py run`. Keep "Execute all commands" and YOLO mode off, and
+refuse a `kit.py run` for queries you did not say yes to.
 
 The synthetic trial lake needs no login, so skip this step for a trial.
 
@@ -229,12 +227,12 @@ data. The agent then:
 | Step | What the agent does | What you approve |
 |---|---|---|
 | 0 | `python kit.py start "<your question>" --profile`: opens the session and prints, for this question only, what your words mean in the data (the datasets it needs, including one whose column you name, e.g. "counterparties"), the suggested skill and the next command. It starts with one setup line; the full status (which sources are ready, whether you need to sign in: step 7) only when a source is not ready | the command |
-| 1 | Part of the same command (`--profile`): reads the datasets' small dictionary and dates views (never the data itself; `kit.py profile <dataset> --scan` only if you allow it), caches a dictionary of up to 20,000 paths, and checks every word against it with no further query. Asks you, in one message with numbered choices, about each open name ("Markets": Global Markets or Market risk? a node with several members: the whole block or some?), a relative date (offered as the dates loaded) and a missing measure or period; `kit.py lookup` only for a name no cached dictionary holds. Then sends the agreed request as bullets | the commands, and "agree"; `glossary.md` in your workspace remembers meanings you confirmed |
+| 1 | Part of the same command (`--profile`): reads the datasets' small dictionary and dates views (never the data itself; `kit.py profile <dataset> --scan` only if you allow it), caches a dictionary of up to 20,000 paths, and checks every word against it with no further query. The first time each day it shows you these queries and waits for your yes. Asks you, in one message with numbered choices, about each open name ("Markets": Global Markets or Market risk? a node with several members: the whole block or some?), a relative date (offered as the dates loaded) and a missing measure or period; `kit.py lookup` only for a name no cached dictionary holds. Then sends the agreed request as bullets | the yes for the names-and-dates queries, and "agree"; `glossary.md` in your workspace remembers meanings you confirmed |
 | 2 | `python kit.py new "<title>" --skill <skill> --request "..."`: creates `runs/<date>-<title>/analysis.py` with one cell per step | the command |
 | 3 | Fills the cells: `run_sql(...)` queries, pandas steps, and an `answer()` template whose numbers are script variables | the edit, shown as a diff |
 | 4 | `python kit.py check runs/<folder>/analysis.py`: checks the code and every query (one SELECT, documented datasets, required filters) without running anything. A problem goes back to the agent, which fixes the cell and checks again; you are not asked | nothing, if "Execute safe commands" is on |
-| 5 | Writes the plan to `runs/<folder>/plan.html` and sends you a short message with a link to it. Open it in VS Code (right-click it in the Explorer > Open in Integrated Browser, if your VS Code has the integrated browser; it reloads when the page is rewritten) or in your browser: each step with what it reads, and under it each query (click to unfold its SQL, its source and a table of its filters), any input file, a list of what to check, and a plan code. For a source that needs a login the code is in your broker window instead (step 7). Reply `run <code>` to approve, or say what to change | **your reply: this is the approval of the queries** |
-| 6 | `python kit.py run runs/<folder>/analysis.py --plan <code>`: runs the checked script in an isolated process and prints a report. The kit refuses a script that has not passed its check as it is now, or a code other than that check's | **the command: the approval to read data** |
+| 5 | Sends you a message in the chat with every query's SQL, its source, the names it settled and anything to look at (a large extract, a query reused from an earlier run). Reply `yes`, or say what to change | **your yes: this is the approval of the queries** |
+| 6 | `python kit.py run runs/<folder>/analysis.py --plan <code>`: runs the checked script in an isolated process and prints a report. The kit refuses a script that changed since its check | **the command: a second look before data is read** |
 | 7 | On an error, fixes the cell named in the report, checks and runs again | each edit and run |
 | 8 | Writes `runs/<folder>/answer.html` (the answer, any charts, its result tables, each step as it ran with its queries folded, where each number comes from) and `answer.xlsx` (the same tables for Excel), and replies with the ANSWER message from the report, unchanged (the text and a pointer to the file), then numbered next steps (a drill-down, other dates, another breakdown, how a number was made, a new analysis) | — |
 
@@ -246,7 +244,7 @@ Count the approvals a task takes: that is the baseline for the next build stage.
 **Large extracts.** `kit.py check` estimates each query's rows from the profile and refuses one that pulls a dataset
 at full granularity. When you do want a large table (e.g. 50,000 rows for Excel), say so: the agent adds the line
 `Large extract: up to N rows (<reason>)` to the script's docstring (at most 1,000,000, and not more than twice the
-estimate), and the plan page shows it for your approval. Long tables are linked as CSV from the answer page.
+estimate), and the check's message shows it for your approval. Long tables are linked as CSV from the answer page.
 
 **Follow-ups and rejections.** Ask a follow-up in the same chat: the agent adds cells to the same script and runs it
 again. When you reject an edit or a result, give a reason. The rules tell the agent that your reason outranks its
@@ -260,7 +258,7 @@ Each analysis folder `runs/<date>-<title>/` keeps:
 - `history/NNN.py` and `NNN.json`: every version that was run, with its outcome.
 - `results/`: the query results (hidden from the agent).
 - `record.json`: the last run's cells, queries, values and answer.
-- `plan.html` and `answer.html`: the plan you approved and the latest answer, as pages for your browser.
+- `answer.html`: the latest answer, as a page for your browser.
 - `answer.xlsx`: the answer's tables, one sheet each, with an About sheet (the answer, request, script and run).
 - `page.json` (when you asked for a chart): which tables to draw and how (bar, barh, stacked, line, pie). Ask the
   agent to change it; `kit.py page` redraws the page without running anything.
@@ -284,11 +282,12 @@ rewrites it; a failed run removes it, so it always matches the latest answer.
 | A source shows NEEDS THE KIT'S ADMINISTRATOR in `kit.py status` | The status line says what is missing (local data, the pyodbc package, a connector that could not be loaded): fix it in the kit's folder (steps 3 and 4). |
 | "source='X' is wrong…" | The agent used the dataset name as the source. The message names the right one, and the agent normally fixes it on the next run. |
 | The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly, `cat` on a data file) | Not normal: reject it with the reason "only through kit.py". Every query belongs in the script, where it is checked and shown to you first. Check that the workspace has the current rules (`.clinerules/00-kit.md` and `kit-rules/`; run `kit init` again if not). |
-| "kit run: … has not passed `kit.py check` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the message pointing to the new `plan.html`, and waits for your `run <code>`. |
-| "kit run: … needs `--plan <code>`" | The agent tried to run without your reply to the plan. It should send you the plan message; ask it to if it doesn't. |
+| "kit run: … has not passed `kit.py check` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the queries again, and waits for your yes. |
+| "kit run: … needs `--plan <code>`" | The agent tried to run without your yes. It should send you the message with the queries; ask it to if it doesn't. |
 | `CHECK WAITS` … the broker's window, which is not running | Start the broker (step 7), tell the agent "signed in", and it checks again. |
-| "this is not a code the broker is waiting for" | The code was used, is older than 30 minutes, was replaced by a newer check, or the broker was restarted. The agent checks again; reply with the new code. |
-| No run code anywhere after the check | It is on the `To approve` line in the chat and at the end of `plan.html`. Tell the agent "I see no code" and it checks again. |
+| "this is not a code the broker is waiting for", or "this code is not for the queries that wait now" | The yes was used, is older than 30 minutes, was replaced by a newer check, or the broker was restarted. The agent checks again; say yes to the new message. |
+| The agent asks for a yes but shows no SQL | It shortened the message. Tell it "show me the queries" and say yes only when you see them. |
+| "could not be read as SQL, so it is not sent" for a query that is right | The connector's `DIALECT` does not name the database behind it: set it in `connector.py` (docs/extensions.md). `kit.py status` names an unknown one. |
 | "The broker was started before the kit was updated" | It cannot give the check a code: Ctrl+C in its window, then start it again. |
 | "This query is not in the plan the analyst approved" | A value in the query was not a number, a date or a name when it ran. Nothing was sent; the agent rewrites the query and checks again. |
 | The answer has numbers that are not in the report's ANSWER | Ask the agent to reply with the ANSWER text only (rule `04-evidence.md`). |
@@ -302,13 +301,13 @@ This writes the same card and rules as for Cline (`kit-rules/00-kit.md`, the ful
 `AGENTS.md` index, a `CLAUDE.md` that imports the index and the card (`@AGENTS.md`, `@kit-rules/00-kit.md`),
 `.claude/skills/<skill>/SKILL.md`, and `.claude/settings.json`. The analysis flow is the same: `kit.py start` first,
 the session card after every command, one analysis per conversation.
-The settings file allows `kit.py status / skills / describe / find / check / new / page` without asking (they touch no
-data). It asks before `kit.py run / lookup / profile / explore / start / brief` and every edit in `runs/`, whatever the permission
+The settings file allows every `kit.py` command that sends no query without asking. It asks before `kit.py run` and every edit in `runs/`, whatever the permission
 mode, and turns auto mode and bypass mode off for the workspace. It denies `python -c`, running scripts in `runs/`
 directly, `sqlite3`, reading `runs/*/results/` and `.kit/`, editing `kit.py`, the rules, the index or these settings,
 and starting the broker. Each command rule covers Bash and PowerShell, and `python`, `python3` and `py`. These rules
 match the command as it is typed, so they catch slips, not a determined workaround; for a source that needs a login
-the broker's code is the real approval. A setting your organisation manages outranks this file. Start `claude` in the folder and accept its
+the broker sends only
+queries it was shown. A setting your organisation manages outranks this file. Start `claude` in the folder and accept its
 trust prompt once: until you do, Claude Code ignores the workspace's allow rules and asks before every `kit.py` call.
 Skills run as `/usage_comparison`. Everything else (broker, runs, results) is the same.
 

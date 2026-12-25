@@ -28,19 +28,16 @@
      them to run a script that failed its check, and do not run it.
    - `CHECK WAITS`: the script is fine, but its source needs a sign-in and the broker is not running. Send the
      analyst the sign-in steps (`kit.py status` prints them), wait for "signed in", then check again.
-   - `CHECK PASSED`: it writes the plan to `plan.html` beside the script, a page for the analyst's
-     browser (each step with what it reads; each query's SQL and filters folded under its step; a checklist and a
-     plan code) and prints a short message for the analyst
-     between two lines of dashes that points to that file. Send that message as your whole reply, exactly as
-     written, and stop. Do not copy the plan into the chat, shorten the message or replace it with the run
-     command: the analyst reads `plan.html` and approves the queries, not the command. Do not edit `plan.html`.
-4. Run, only after the analyst replies `run <code>`: `python kit.py run runs/<folder>/analysis.py --plan <code>`.
-   You can see the code in the check's output, but only the analyst's reply approves: never run before it. For a source
+   - `CHECK PASSED`: it prints a message for the analyst between two lines of dashes: each query's SQL, what it reads,
+     the Names lines and anything to look at. Send that message as your whole reply, exactly as written, and stop. Do
+     not shorten it or replace it with the run command: the analyst approves the queries, not the command.
+4. Run, only after the analyst says yes to that message: `python kit.py run runs/<folder>/analysis.py --plan <code>`.
+   You can see the code in the check's output, but only the analyst's yes approves: never run before it. For a source
    that needs a sign-in it works once, within 30 minutes, so every run needs a new check. Such a query must be
    written directly in the call, `run_sql("""...""")` or `run_sql(f"""... {value} ...""")`, never passed as a
    variable; each `{value}` is a number, a date or a name, never a column or a condition.
    This is the step that reads data. It refuses without the code of the current check, and it runs only a script
-   that passed its check as it is now: after any edit, check again and send the new message (it points to the rewritten `plan.html`), even when
+   that passed its check as it is now: after any edit, check again and send the new message, even when
    only one line changed (the analyst approves the query that will run, not your summary of the fix). The report
    shows each cell, its queries and previews of the tables and values it made. On an error, fix that cell, check
    and run again. Every run is kept in `history/`. After three failed runs on the same problem, stop and offer the

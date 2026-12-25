@@ -18,7 +18,7 @@ import pandas as pd
 import sqlglot
 from sqlglot import exp
 
-from . import config, connectors, credentials
+from . import config, connectors, credentials, dialects
 
 
 class LakeError(Exception):
@@ -29,24 +29,33 @@ class LakeError(Exception):
 # a column named "set" or "copy" is fine and a keyword inside a string or comment never counts).
 _WRITES = (exp.DML, exp.DDL, exp.Into, exp.Command, exp.Pragma, exp.Set, exp.Copy, exp.Grant, exp.Use,
            exp.Transaction, exp.Commit, exp.Rollback, exp.Attach, exp.Detach, exp.LoadData, exp.Execute)
-_FILTERS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.In, exp.Between)
+_FILTERS = (exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.In, exp.Between)
 
 
-def dialect_of(connector) -> str:
-    """The connector's SQL dialect for sqlglot (DIALECT in connector.py, e.g. trino, tsql, oracle); local data is
-    SQLite; "" is sqlglot's generic SQL."""
-    return connector.setting("dialect", "sqlite" if connector.kind in ("sqlite", "mock") else "")
-
-
-def _parse(sql: str) -> list[exp.Expression]:
-    """The statements in `sql`, read in generic SQL, else in the dialect of an enabled connector."""
-    dialects = [""] + [d for d in dict.fromkeys(dialect_of(c) for c in connectors.enabled().values()) if d]
-    for dialect in dialects:
+def parse(sql: str) -> tuple[exp.Expression, str]:
+    """The one statement in `sql` and the dialect it was read in: that of the source it reads, so the kit checks what
+    that server will run. A query that names no known dataset is read in the first dialect that can. Raises
+    LakeError when no enabled source's dialect can read it: such a query is never sent."""
+    found, errors = None, []
+    for connector in connectors.enabled().values():
+        name = dialects.named(connector)
+        bad = dialects.problem(connector)
         try:
-            return [e for e in sqlglot.parse(sql, read=dialect or None) if e is not None]
-        except sqlglot.errors.SqlglotError:
+            statements = [e for e in sqlglot.parse(sql, read=(None if bad else dialects.reads(name)) or None) if e is not None]
+        except sqlglot.errors.SqlglotError as e:
+            errors.append(f"{name or 'standard SQL'}: {str(e).splitlines()[0]}")
             continue
-    raise LakeError("The query could not be read as SQL. Write one plain SELECT statement.")
+        if len(statements) != 1:
+            raise LakeError("Send exactly one SQL statement.")
+        if {t.lower() for t in _tables(statements[0])} & {d.lower() for d in connector.datasets}:
+            if bad:
+                raise LakeError(f"{bad} The query was not sent.")
+            return statements[0], name
+        found = found or (statements[0], "" if bad else name)
+    if found:
+        return found
+    raise LakeError("The query could not be read as SQL, so it is not sent. Write one plain SELECT statement in the "
+                    f"source's dialect ({'; '.join(dict.fromkeys(errors)) or 'no source is enabled'}).")
 
 
 def _tables(query: exp.Expression) -> list[str]:
@@ -58,15 +67,14 @@ def _tables(query: exp.Expression) -> list[str]:
 
 def check_select(sql: str, datasets: list[str]) -> str:
     """Return the cleaned statement, or raise LakeError if it is not one read-only query on allowed datasets."""
-    statements = _parse(sql)
-    if len(statements) != 1:
-        raise LakeError("Send exactly one SQL statement.")
-    query = statements[0]
+    query, _ = parse(sql)
     if not isinstance(query, exp.Query):
         raise LakeError("Only SELECT queries (optionally starting with WITH) are allowed.")
     bad = next(query.find_all(*_WRITES), None)
     if bad is not None:
         raise LakeError(f"Not allowed in a read-only query: {bad.key.upper()}.")
+    if any(not isinstance(t.this, exp.Identifier) for t in query.find_all(exp.Table)):
+        raise LakeError("Only documented datasets may be read: no function or file in FROM.")
     allowed = {v.lower() for v in datasets}
     for name in _tables(query):
         if name.lower() not in allowed:
@@ -76,21 +84,34 @@ def check_select(sql: str, datasets: list[str]) -> str:
 
 def limit_sql(sql: str, n: int, dialect: str = "") -> str:
     """Ask the server for at most n rows, so a dataset with billions of rows is never scanned in full for a preview.
-    Written in the connector's dialect (LIMIT, TOP or FETCH FIRST); a query with its own limit is wrapped, so the
-    cap never raises it. A connection kind may still supply its own `limit_sql`."""
-    query = _parse(sql)[0]
-    if query.args.get("limit") or query.args.get("fetch"):
-        query = exp.select("*").from_(query.subquery("limited_q"))
-    return query.limit(n).sql(dialect=dialect or None)
+    Read and written in the connector's dialect. A connection kind may still supply its own `limit_sql`."""
+    return dialects.limited(sqlglot.parse_one(sql, read=dialects.reads(dialect) or None), n, dialect)
+
+
+def _narrowed(cond: exp.Expression, select: exp.Select) -> set[str]:
+    """The columns a condition really narrows: compared with a value, or with another table's column in a join. A
+    column compared with itself, one under NOT or `<>`, or one named in only some branches of an OR narrows nothing."""
+    if isinstance(cond, exp.Paren):
+        return _narrowed(cond.this, select)
+    if isinstance(cond, exp.And):
+        return _narrowed(cond.left, select) | _narrowed(cond.right, select)
+    if isinstance(cond, exp.Or):
+        return _narrowed(cond.left, select) & _narrowed(cond.right, select)
+    if not isinstance(cond, _FILTERS):
+        return set()
+    mine = [c for c in cond.find_all(exp.Column) if c.find_ancestor(exp.Select) is select]
+    keys = [(c.table.lower(), c.name.lower()) for c in mine]
+    return {name for table, name in keys if keys.count((table, name)) == 1
+            and (len(keys) == 1 or len({t for t, _ in keys}) > 1)}
 
 
 def check_required_filters(sql: str, required: dict[str, list[list[str]]]) -> None:
     """Large datasets marked in their dataset file must be filtered on their key column (e.g. a date), so a query
-    cannot scan them in full: a comparison, IN or BETWEEN on the column in a WHERE or JOIN ... ON, or (where the
+    cannot scan them in full: a comparison with a value, IN or BETWEEN on the column in a WHERE or JOIN ... ON, or (where the
     dataset allows it) the column in GROUP BY. Checked per SELECT, so a subquery or WITH part that reads the dataset
     needs its own filters (one without the partition filter would scan every partition). The read-only account and the server's own limits remain the real
     protection."""
-    query = _parse(sql)[0]
+    query, _ = parse(sql)
     ctes = {c.alias_or_name.lower() for c in query.find_all(exp.CTE)}
     nested = sum(1 for _ in query.find_all(exp.Select)) > 1
     for select in query.find_all(exp.Select):       # each SELECT on its own: a subquery or WITH part reads the
@@ -99,8 +120,7 @@ def check_required_filters(sql: str, required: dict[str, list[list[str]]]) -> No
                 if mine(t)} - ctes
         conditions = [c for c in [getattr(select.args.get("where"), "this", None)]
                       + [j.args.get("on") for j in select.args.get("joins") or []] if c is not None]
-        filtered = {col.name.lower() for cond in conditions for f in cond.find_all(*_FILTERS) if mine(f)
-                    for col in f.find_all(exp.Column) if mine(col)}
+        filtered = set().union(*(_narrowed(cond, select) for cond in conditions)) if conditions else set()
         group = select.args.get("group")
         grouped = {col.name.lower() for col in (group.find_all(exp.Column) if group else []) if mine(col)}
         for dataset, groups in required.items():
@@ -138,8 +158,7 @@ class Lake:
         self.name = f"{connector.name} ({connector.kind})"
         source = getattr(self.module, "source", lambda c: c.name)(connector)
         self.source = f"{source}#{login.user if login else ''}"     # each user's own catalogue view
-        dialect = dialect_of(connector)
-        self._limit = getattr(self.module, "limit_sql", lambda sql, n: limit_sql(sql, n, dialect))
+        self._limit = getattr(self.module, "limit_sql", lambda sql, n: limit_sql(sql, n, dialects.named(connector)))
 
     def _login(self):
         if self.connector.needs_login and self.login is None:
@@ -174,10 +193,11 @@ class Lake:
             conn.close()
         return pd.DataFrame([tuple(r) for r in rows[:limit]], columns=cols), len(rows) > limit
 
-    def export(self, sql: str, path, max_rows: int | None = None, chunk: int = 10_000) -> tuple[list[str], int]:
+    def export(self, sql: str, path, max_rows: int | None = None, chunk: int = 10_000,
+               cut: bool = False) -> tuple[list[str], int]:
         """Stream one checked query into a CSV file, chunk by chunk, so a large table never sits in memory (or in
         the prompt). Limited on the server to max_rows + 1; over the limit the partial file is removed and the
-        query refused. Returns (columns, rows written)."""
+        query refused, or, with `cut`, only the first max_rows are kept. Returns (columns, rows written)."""
         import csv
         sql = check_select(sql, self.list_datasets())
         check_required_filters(sql, required_filters())
@@ -192,7 +212,9 @@ class Lake:
                 out = csv.writer(f)
                 out.writerow(cols)
                 while rows := cur.fetchmany(chunk):
-                    if written + len(rows) > limit:
+                    if written + len(rows) > limit and cut:
+                        rows = rows[:limit - written]
+                    elif written + len(rows) > limit:
                         raise LakeError(f"The export has more than {limit:,} rows (EXPORT_MAX_ROWS). Filter it "
                                         "further (dates, entity, slice) or split it into several exports.")
                     out.writerows(rows)
@@ -287,7 +309,7 @@ def connector_for(sql: str) -> str:
     """The one connector that holds the datasets a query reads. Datasets of two connectors cannot be joined in
     one query: query each, then combine the saved extracts with run_python."""
     owners = connectors.datasets()
-    used = {owners[n].connector for n in _tables(_parse(sql)[0]) if n in owners}
+    used = {owners[n].connector for n in _tables(parse(sql)[0]) if n in owners}
     if len(used) > 1:
         raise LakeError(f"This query reads datasets of several connectors ({', '.join(sorted(used))}). Query each "
                         "one separately, then combine the saved extracts with run_python.")

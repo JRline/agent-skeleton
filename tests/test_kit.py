@@ -8,7 +8,7 @@ from unittest import mock
 from pathlib import Path
 
 from agent import config
-from kit import api, approval, broker, hosts, runner
+from kit import api, approval, broker, gate, hosts, query, runner
 from kit.answer import AnswerError, fill
 from tests.helpers import TempDirs
 
@@ -37,10 +37,35 @@ answer("""RWA rose most in {{top.division}}, by {{top.change:,.0f}}.""", tables=
 '''
 
 
+def agreed(text: str) -> str:
+    """A command's output once the analyst has said yes to every query it asked for."""
+    while "YES NEEDED" in text:
+        text = api.approved(re.findall(r"run --plan (\w+)", text)[-1])
+    return text
+
+
 class ScriptTestCase(TempDirs):
+    ASKS = False            # True: queries outside a script wait for a yes; else the analyst has said yes to all of them
+
     def setUp(self):
         super().setUp()
+        gate.asked.clear()
+        self.agree = mock.patch.object(gate, "need", lambda queries: None)
+        self.agree.start()
         api.profile("usage_limits")          # the flow profiles before the script: the size check reads it
+        if self.ASKS:
+            self.agree.stop()
+        else:
+            self.addCleanup(self.agree.stop)
+
+    def sent(self, call) -> tuple[str, list[str]]:
+        """(what a call says, the queries it sent)."""
+        queries, real = [], runner.send
+        with mock.patch.object(runner, "send", lambda sql, path, *a, **k: (queries.append(sql), real(sql, path, *a, **k))[1]):
+            try:
+                return call(), queries
+            except ValueError as e:
+                return f"ValueError: {e}", queries
 
     def script(self, text: str) -> Path:
         path = Path(api.new("Test analysis")["script"])
@@ -144,29 +169,14 @@ class CheckBeforeRun(ScriptTestCase):
         self.assertIn("FROM usage_limits", query["text"])
         self.assertEqual((read["op"], read["text"]), ("read_input", "division_map.csv"))
         self.assertIn("CHECK PASSED", out["report"])
-        self.assertIn(f"Reply `run {out['code']}`", out["report"])
+        message = out["report"].split(api.RULE)[1]                                 # all the analyst needs, in the chat
+        self.assertIn("**[Workflow 3/5 · Script: approve the queries]**", message)
+        self.assertIn("1. Step 1: RWA by division on both dates, on `sample_lake`:\n```sql\n" + TWO_DATES.strip() + "\n```", message)
+        self.assertIn("It reads the input file division_map.csv.", message)
+        self.assertIn("**To approve:** reply `yes`", message)
+        self.assertNotIn(out["code"], message)
         self.assertIn(f"--plan {out['code']}", out["report"])
-        self.assertIn("**[Workflow 3/5 · Script: approve the queries]**", out["report"])
-        self.assertIn("/plan.html` (1 query on sample_lake, 1 input file)", out["report"])  # the chat points there
-        self.assertIn("file://", out["report"])                                    # a link that opens the browser
-        self.assertNotIn("SELECT", out["report"].split("Only when")[0])
-        doc = (path.parent / "plan.html").read_text(encoding="utf-8")                              # what the analyst reads
-        self.assertEqual(out["file"], str(path.parent.resolve() / "plan.html"))
-        self.assertTrue(doc.startswith("<!DOCTYPE html>"))
-        self.assertIn("<h1>Plan: RWA by division, FY2025Q3 end vs latest (synthetic data).</h1>", doc)
-        self.assertIn('<span class="chip">[Workflow 3/5 · Script: approve the queries]</span>', doc)
-        self.assertIn('<h3 class="step-title">Step 1: RWA by division on both dates</h3>', doc)  # each major step
-        self.assertIn("Reads: query 1 on sample_lake", doc)
-        self.assertIn('<h3 class="step-title">Step 3: map</h3>', doc)
-        self.assertIn("Reads: input file division_map.csv", doc)
-        self.assertIn("<details><summary>Query 1 on sample_lake: 9 filters</summary>", doc)  # the query, folded
-        self.assertIn('data-copy="t1"', doc)                                        # its filters, copyable
-        self.assertIn("<pre>SELECT\n  as_of_date,\n  division", doc)                   # laid out to read
-        self.assertIn("<td>partition_key</td><td>partition_key = &#x27;FY2025&#x27;</td>", doc)
-        self.assertIn("<h2>Before you approve, check</h2>", doc)
-        self.assertIn("The input files are the ones you mean.", doc)
-        self.assertIn(f'<span class="code">run {out["code"]}</span>', doc)
-        self.assertNotRegex(doc, r'(src|href)="(https?:)?//')                       # nothing external: opens offline
+        self.assertFalse((path.parent / "plan.html").exists())                    # only the answer is a page
         self.assertFalse((path.parent / "results").exists())                      # nothing ran
 
     def test_query_built_at_run_time_is_shown_as_its_template(self):
@@ -490,8 +500,9 @@ class Hosts(TempDirs):
         rules = settings["permissions"]
         for shell in ("Bash", "PowerShell"):                          # both shells, each way to call Python
             for py in ("python", "python3", "py"):
-                for verb in ("run", "lookup", "profile", "start", "brief"):
-                    self.assertIn(f"{shell}({py} kit.py {verb}:*)", rules["ask"])
+                self.assertIn(f"{shell}({py} kit.py run:*)", rules["ask"])
+                for verb in ("lookup", "profile", "start", "brief", "check"):      # they show queries, never send one
+                    self.assertIn(f"{shell}({py} kit.py {verb}:*)", rules["allow"])
                 self.assertIn(f"{shell}({py} kit.py broker:*)", rules["deny"])
         self.assertIn("Edit(./runs/**)", rules["ask"])
         self.assertFalse(set(rules["allow"]) & set(rules["ask"]))
@@ -589,9 +600,8 @@ detail = run_sql(f\"\"\"{second}\"\"\", source="sample_lake")
         built = [s for s in out["plan"] if s.get("template")]
         self.assertEqual(len(built), 1)
         self.assertIn("division = '{top}'", built[0]["template"])
-        doc = (path.parent / "plan.html").read_text(encoding="utf-8")
-        self.assertIn("Query 2 on sample_lake: 10 filters", doc)
-        self.assertIn("division = &#x27;{top}&#x27;", doc)
+        self.assertIn("division = '{top}'", out["report"])
+        self.assertIn("filled in from an earlier step", out["report"])
 
     def test_a_built_query_is_checked_before_the_run(self):
         for where, word in [("as_of_date = '{d}'", "partition_key"),                       # required filter missing
@@ -757,7 +767,7 @@ class Lookup(ScriptTestCase):
         self.assertIn("Term Loans", said)
         self.assertIn("### Germany: NOT FOUND", said)
         self.assertIn("Never filter on it", said)
-        self.assertNotIn("lookup", hosts.SAFE_VERBS)                     # it reads data: the analyst approves
+        self.assertEqual(hosts.DATA_VERBS, ("run",))                     # one verb sends queries, after the yes
 
     def test_a_word_naming_a_node_returns_its_block(self):
         said = api.lookup("usage_limits", "product", ["FX"])
@@ -1043,100 +1053,157 @@ class Profile(ScriptTestCase):
         self.assertIn("### Profile usage_limits", said)                  # read in setUp, shown without a query
 
 
-class Explore(ScriptTestCase):
-    """`kit explore`: browsing the dictionaries while a name is vague, with light queries; more only with a code."""
+DAY = "partition_key = 'FY2025' AND as_of_date = '2026-03-26' AND scenario = 'USED' AND resource = 'RWA'"
+BOOKS = f"SELECT product, COUNT(*) AS n FROM usage_limits WHERE {FILTERS} AND as_of_date = '2026-03-26' GROUP BY product"
 
-    def sent(self, call) -> tuple[str, list[str]]:
-        queries, real = [], runner.send
-        with mock.patch.object(runner, "send", lambda sql, path, *a, **k: (queries.append(sql), real(sql, path, *a, **k))[1]):
-            return call(), queries
 
-    def test_a_vague_name_is_found_in_every_dictionary_without_amounts(self):
-        said, queries = self.sent(lambda: api.explore(["prime finance", "northwind"]))
-        self.assertIn("| Financing | usage_limits.business_line | Group Total > Global Markets |", said)
-        self.assertIn("Northwind Carriers", said)                               # another dataset's dictionary
-        self.assertNotIn("amount", " ".join(queries))
-        for q in queries:                                                      # views, or a table's column names only
-            self.assertTrue(q.endswith("1 = 0") or "_dims" in q or "_dates" in q, q)
-        self.assertEqual(self.sent(lambda: api.explore(["another word"]))[1], [])    # kept for a day
+class Look(ScriptTestCase):
+    """Looking around while a name is vague: loose matching in what is saved, and the agent's own queries."""
 
-    def test_no_match_or_no_word_lists_what_there_is(self):
-        for said in (api.explore(["zorbex"]), api.explore([])):
-            self.assertIn("- division (4): Corporate & Investment Banking; Global Markets", said)
-        self.assertIn("Nothing is close to zorbex", api.explore(["zorbex"]))
+    def test_find_matches_loosely_in_saved_dictionaries_and_sends_nothing(self):
+        said, queries = self.sent(lambda: api.find(["prime finance", "zorbex"]))
+        self.assertEqual(queries, [])
+        self.assertIn("| Financing | usage_limits.business_line |", said)
+        self.assertIn("Nothing is close to zorbex", said)
+        self.assertIn("- usage_limits.division (4): Corporate & Investment Banking; Global Markets", said)
+        self.assertIn('kit.py check "SELECT', said)
 
-    def test_a_light_profile_reads_a_sample_and_shows_no_amount(self):
-        said, queries = self.sent(lambda: api.explore([], "usage_limits"))
-        sample = [q for q in queries if "usage_limits WHERE" in q and "1 = 0" not in q]
-        self.assertEqual(len(sample), 1)
-        self.assertIn("LIMIT 10000) AS s", sample[0])
-        self.assertIn("partition_key = 'FY2025'", sample[0])
-        self.assertIn("| amount | yes | 0% |", said)                           # how many values, never which
-        self.assertIn("in a sample", api.explore([], "usage_limits", "product"))
-
-    def test_another_columns_values_wait_for_the_analysts_code(self):
-        ask, queries = self.sent(lambda: api.explore(["Q3"], "usage_limits", "fiscal_quarter"))
-        self.assertIn("EXPLORE WAITS: nothing was read", ask)
-        self.assertFalse([q for q in queries if "GROUP BY" in q])
-        code = re.findall(r"Reply `run (\w+)`", ask)[0]
-        with self.assertRaises(ValueError):
-            api.explore([], "usage_limits", "fiscal_quarter", "zzzzzz")
-        with self.assertRaises(ValueError):
-            api.explore([], "usage_limits", "amount", code)                    # the code is for that column only
-        self.assertIn("FY2025Q3", api.explore(["Q3"], "usage_limits", "fiscal_quarter", code))
-        self.assertIn("FY2025Q3", api.explore(["Q3"], "usage_limits", "fiscal_quarter"))     # kept: no new code
-
-    def test_every_name_inside_an_agreed_range_needs_no_code(self):
-        day, book = "as_of_date=2026-03-26", "division=Global Markets"
-        said, queries = self.sent(lambda: api.explore([], "usage_limits", "product", None, [day, book]))
-        self.assertIn("| FX Forwards |", said)
-        self.assertNotIn("Term Loans", said)                                    # another division
-        self.assertIn("division = 'Global Markets' AND as_of_date".split(" AND ")[0], queries[-1])
-        self.assertIn("GROUP BY product", queries[-1])
-        early = self.sent(lambda: api.explore([], "usage_limits", "version", None, [day, "version=EARLY"]))[1][-1]
-        self.assertNotIn("CLOSED", early)                                       # a default gives way to the range
-        self.assertIn("FY2025Q4", api.explore([], "usage_limits", "fiscal_quarter", None, [day]))    # an undeclared name
-        self.assertIn("No rows", api.explore([], "usage_limits", "product", None, ["as_of_date=2026-03-28"]))
-        self.assertIn("| 2026-03-26 |", api.explore([], "usage_limits", "as_of_date", None, ["as_of_date=2026-03-20..2026-03-28"]))
-
-    def test_a_wide_range_or_amounts_still_wait_for_the_code(self):
-        wide = ["as_of_date=2025-04-01..2026-03-26"]
-        self.assertIn("EXPLORE WAITS", api.explore([], "usage_limits", "product", None, wide))
-        self.assertIn("EXPLORE WAITS", api.explore([], "usage_limits", "product", None, ["division=Global Markets"]))   # no date
-        said = api.explore([], "usage_limits", "amount", None, ["as_of_date=2026-03-26"])
-        self.assertIn("EXPLORE WAITS", said)
-        self.assertFalse(list((api.state_dir() / "profiles").glob("*range_amount.csv")))
-        ask = api.explore([], "usage_limits", "product", None, wide)
-        self.assertIn('--where "as_of_date=2025-04-01..2026-03-26" --plan', ask)
-        code = re.findall(r"Reply `run (\w+)`", ask)[0]
-        self.assertIn("Term Loans", api.explore([], "usage_limits", "product", code, wide))
-        for bad in ("amount=1", "as_of_date=lately", "division"):
-            with self.assertRaises(ValueError):
-                api.explore([], "usage_limits", "product", None, [bad])
-        from kit import explore
-        self.assertIn("'x'' OR 1=1'", explore.build("usage_limits", "range", "product",
-                                                      where=["as_of_date=2026-03-26", "division=x' OR 1=1"]))
-
-    def test_only_real_plain_column_names_reach_a_query(self):
-        from kit import explore
-        with self.assertRaises(ValueError):
-            api.explore([], "usage_limits", "amount) FROM x --")
-        with self.assertRaises(ValueError):
-            explore.build("usage_limits", "sample", columns=["amount) FROM usage_limits --"])
-        with self.assertRaises(ValueError):
-            explore.build("usage_limits", "top", "amount")
-        made = {"kind": "explore", "dataset": "usage_limits", "part": "top", "column": "product"}
-        self.assertTrue(broker.written_by_kit({"sql": explore.build("usage_limits", "top", "product"), "made": made}))
-        self.assertFalse(broker.written_by_kit({"sql": "SELECT amount FROM usage_limits", "made": made}))
+    def test_names_an_approved_query_brought_back_are_known(self):
+        from kit import settle
+        self.assertNotIn("Term Loans X", str(query.saved_names(api.state_dir())))
+        api.propose(BOOKS)
+        self.assertIn(("usage_limits", "product"), [(d, c) for d, c, _ in query.saved_names(api.state_dir())])
+        (api.state_dir() / "profiles" / "usage_limits__dictionary.csv").unlink()
+        known = settle.known_values(api.state_dir(), None)
+        self.assertIn("FX Forwards", known[("usage_limits", "product")])
+        renamed = BOOKS.replace("SELECT product,", "SELECT product AS location,")      # another column's values: not names
+        self.assertEqual(query._names(renamed), ("usage_limits", []))
 
     def test_a_lower_case_name_is_not_dropped_in_silence(self):
         said = api.start("How much RWA is in the prime finance book?", profile=True)
         self.assertIn("prime finance → ? NOT FOUND", said)
         self.assertIn("Financing (usage_limits.business_line)", said)
-        self.assertIn("kit.py explore", said[said.index("OPEN NAMES"):])
+        self.assertIn("kit.py find", said[said.index("OPEN NAMES"):])
         from kit import brief
         for plain in ("How has Markets RWA moved lately by business line?", "Which counterparty drove the biggest product change?"):
             self.assertEqual(brief._before_a_kind(plain), [])
+
+
+class Yes(ScriptTestCase):
+    """No query leaves without the analyst's yes to that exact SQL, on a source without a sign-in too."""
+    ASKS = True
+
+    def test_nothing_is_sent_until_the_yes(self):
+        for ask in (lambda: api.propose(BOOKS)["report"], lambda: api.profile("usage_limits", True),
+                    lambda: api.lookup("usage_limits", "division", [], True),
+                    lambda: api.brief("RWA", lookups=["credit_exposures.approach"]), lambda: api.profile("credit_exposures", scan=True),
+                    lambda: api.start("Compare the FX book RWA with VaR of the FX desks", profile=True)):
+            said, queries = self.sent(ask)
+            self.assertEqual(queries, [])
+            message = said.split(gate.RULE + "\n**[Workflow")[1]
+            self.assertIn("```sql\nSELECT", message)
+            self.assertIn("reply `yes`", message)
+            shown = re.findall(r"```sql\n(.*?)\n```", message, re.DOTALL)
+            code = re.findall(r"run --plan (\w+)", said)[-1]
+            sent = self.sent(lambda: api.approved(code))[1]
+            self.assertTrue(sent)
+            self.assertLessEqual(set(sent), set(shown))                        # exactly what was shown, nothing else
+
+    def test_a_yes_works_once_and_lapses(self):
+        code = re.findall(r"run --plan (\w+)", api.propose(BOOKS)["report"])[-1]
+        self.assertIn("| FX Forwards |", api.approved(code))
+        with self.assertRaisesRegex(ValueError, "Nothing was sent"):
+            api.approved(code)
+        self.assertIn("QUERY RESULT", api.propose(BOOKS)["report"])               # today's result: nothing to send
+        other = BOOKS.replace("product", "division")
+        code = re.findall(r"run --plan (\w+)", api.propose(other)["report"])[-1]
+        with mock.patch.object(approval, "VALID_S", -1), self.assertRaises(ValueError):
+            api.approved(code)
+        with self.assertRaises(gate.Waits):                                    # the gate is shut again after a run
+            gate.send(BOOKS.replace("product", "location"), api.state_dir() / "x.csv")
+
+    def test_the_analyst_is_told_what_the_kit_cannot_judge(self):
+        notes = lambda sql: " ".join(query.notes(sql))
+        self.assertEqual(query.notes(BOOKS), [])
+        self.assertIn("may show amounts", notes(BOOKS.replace("COUNT(*)", "SUM(amount)")))
+        self.assertIn("whole rows", notes(f"SELECT * FROM usage_limits WHERE {FILTERS}"))
+        self.assertIn("No fixed range on as_of_date", notes(BOOKS.replace("AND as_of_date = '2026-03-26'", "")))
+        self.assertIn("covers 360 days", notes(BOOKS.replace("as_of_date = '2026-03-26'", "as_of_date BETWEEN DATE '2025-04-01' AND DATE '2026-03-26'")))
+        self.assertIn("does not describe: fiscal_quarterx", notes(BOOKS.replace("product", "fiscal_quarterx")))
+        self.assertIn("ODD_ONE", notes(BOOKS.replace("COUNT(*)", "odd_one(product)")))
+
+    def test_a_query_that_is_not_one_plain_select_is_refused(self):
+        for bad in ("DELETE FROM usage_limits", "SELECT 1; SELECT 2", "SELECT * FROM secret", "SELECT a FROM read_csv('x')",
+                    BOOKS.replace("FROM usage_limits", "FROM usage_limits, read_csv('x')"), "SELECT (((", ""):
+            out = api.propose(bad)
+            self.assertFalse(out["ok"], bad)
+            self.assertIn("Nothing was sent", out["report"])
+
+    def test_the_command_line_takes_a_query_or_a_script(self):
+        from kit import cli
+        self.assertEqual(cli._query(" select 1"), " select 1")
+        self.assertIsNone(cli._query("runs/x/analysis.py"))
+        path = config.SANDBOX_DIR / "q.sql"
+        path.write_text(BOOKS, encoding="utf-8")
+        self.assertEqual(cli._query(str(path)), BOOKS)
+
+
+class RequiredFilters(ScriptTestCase):
+    """The data specification's required filters hold for every query, the kit's own and the agent's: a missing one is asked
+    for, never left out, matched with itself or split by."""
+
+    def spec(self, name: str, **fields):
+        """The dataset's file as if it said something else (the files are read again on every call)."""
+        from agent import connectors
+        real = connectors.enabled
+
+        def changed():
+            found = real()
+            for conn in found.values():
+                if name in conn.datasets:
+                    vars(conn.datasets[name]).update(fields)
+            return found
+        patch = mock.patch.object(connectors, "enabled", changed)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_query_of_the_agents_needs_every_required_filter(self):
+        said, queries = self.sent(lambda: api.propose(BOOKS.replace(" AND scenario = 'USED'", ""))["report"])
+        self.assertIn("NEEDS A FILTER", said)
+        self.assertIn("usage_limits needs a filter on scenario", said)
+        self.assertIn("scenario: ALLOC, USED", said)                            # what the analyst can choose from
+        self.assertEqual(queries, [])
+
+    def test_a_scan_and_a_lookup_ask_too(self):
+        from kit import lookup, profile
+        self.spec("credit_exposures", defaults="partition_key = 'FY2025'", dictionary="")
+        for call in (lambda: api.profile("credit_exposures", scan=True), lambda: api.lookup("credit_exposures", "approach", [])):
+            said, queries = self.sent(call)
+            self.assertIn("requires a filter on entity", said)
+            self.assertEqual(queries, [])
+        where = ["entity=DemoBank Group"]
+        for q in [*profile.build("credit_exposures", True, where).values(), lookup.build("credit_exposures", "approach", where)[0]]:
+            self.assertIn("WHERE partition_key = 'FY2025' AND entity = 'DemoBank Group'", q)
+            self.assertNotIn("GROUP BY entity", q)
+        self.assertIn("within its required filters", api.profile("credit_exposures", scan=True, where=where))
+        self.assertIn("CRD_STD", api.lookup("credit_exposures", "approach", [], where=where))
+
+    def test_a_small_views_own_required_filter_holds(self):
+        self.spec("usage_limits_dates", required=[["partition_key"]])
+        said, queries = self.sent(lambda: api.profile("usage_limits", refresh=True))
+        self.assertIn("usage_limits_dates requires a filter on partition_key", said)
+        self.assertEqual(queries, [])
+        self.spec("usage_limits_dates", defaults="partition_key = 'FY2025'")
+        self.assertIn("FROM usage_limits_dates WHERE partition_key = 'FY2025'", " ".join(self.sent(lambda: api.profile("usage_limits", refresh=True))[1]))
+
+    def test_a_planned_query_cannot_get_round_a_filter(self):
+        for dodge in ("partition_key = partition_key", "(partition_key = 'FY2025' OR 1 = 1)", "partition_key <> 'x'",
+                      "NOT partition_key = 'x'"):
+            text = GOOD.replace("partition_key = 'FY2025'", dodge)
+            self.assertNotEqual(text, GOOD)
+            out = api.check(str(self.script(text)))
+            self.assertFalse(out["ok"], dodge)
+            self.assertIn("usage_limits needs a filter on partition_key", out["report"])
 
 
 class RunDeviations(ScriptTestCase):
@@ -1213,8 +1280,7 @@ class RunDeviations(ScriptTestCase):
         path = self.script(declared)
         out = api.check(str(path))
         self.assertTrue(out["ok"], out["report"])
-        self.assertIn("This plan includes a large extract: up to 70,000 rows", out["report"])
-        self.assertIn("Large extract</h2>", (path.parent / "plan.html").read_text(encoding="utf-8"))   # first on the plan page
+        self.assertIn("**Large extract: up to 70,000 rows** (component detail for Excel)", out["report"])
         too_big = body.replace('(synthetic data)."""', '(synthetic data).\nLarge extract: up to 2,000,000 rows (all of it)\n"""', 1)
         self.assertIn("ceiling of 1,000,000", api.check(str(self.script(too_big)))["report"])
         self.assertEqual(settle.extract_limit("x = 1")[0], settle.MAX_ROWS)
@@ -1301,9 +1367,16 @@ class Gates(ScriptTestCase):
         self.assertIn("'loans' is still open", out["report"])
         settled = doc.replace("→ ? (ASK: SME Loans; Term Loans)", "→ dropped: the analyst meant the division only")
         path = self.with_filter("division = 'Global Markets'", settled)
-        self.assertTrue(api.check(str(path))["ok"])
-        self.assertIn("Your words, as the data names them", (path.parent / "plan.html").read_text(encoding="utf-8"))
+        out = api.check(str(path))
+        self.assertTrue(out["ok"])
+        self.assertIn("Your words, as the data names them", out["report"])
         self.assertTrue(api.check(str(self.script(GOOD)))["ok"])                     # answered: no longer pending
+
+    def test_the_agents_own_words_for_a_vague_name_are_not_the_analysts(self):
+        from kit import settle
+        api.start("RWA of the zorbex book")
+        api.find(["zorbex", "quuxfund"])
+        self.assertEqual([w["term"] for w in settle.pending(api.state_dir())], ["RWA", "zorbex"])
 
     def test_new_writes_the_words_into_the_script(self):
         api.find(["Markets", "loans"])
@@ -1350,8 +1423,7 @@ class StepByStep(ScriptTestCase):
             path = Path(api.new("Step by step")["script"])
             first = self.stage(path, step2=False, answer=False)
             self.assertEqual(first["status"], "ran", first["report"])
-            self.assertIn("Step 2 waits for their result", first["check"]["report"])                 # the plan says step 2 waits
-            self.assertIn("Not written yet", (path.parent / "plan.html").read_text(encoding="utf-8"))
+            self.assertIn("Step 2 waits for their result", first["check"]["report"])
             self.assertIn("STEP BY STEP", first["report"])
             self.assertIn("write Step 2: change by division", first["report"])
             self.assertEqual(len(sent), 1)
@@ -1433,7 +1505,9 @@ class Broker(ScriptTestCase):
         connectors.OVERRIDES["sample_lake"] = {"needs_login": True}
         self.addCleanup(connectors.OVERRIDES.pop, "sample_lake", None)
         self.start()
-        text = api.profile("usage_limits", True, False)          # reads again: queries into .kit/profiles
+        self.agree.stop()
+        self.addCleanup(self.agree.start)
+        text = agreed(api.profile("usage_limits", True, False))          # reads again: queries into .kit/profiles
         self.assertNotIn("needs your sign-in", text)
         self.assertTrue(any("profiles" in r.get("path", "") for r in self.handled), self.handled)
 
@@ -1498,6 +1572,8 @@ class Approval(ScriptTestCase):
     """A source that needs a sign-in: the broker makes the plan's one-time code, and sends the
     lake nothing but that plan's queries, once."""
 
+    ASKS = True
+
     def setUp(self):
         super().setUp()
         from agent import connectors
@@ -1510,7 +1586,7 @@ class Approval(ScriptTestCase):
     start = Broker.start
 
     def code(self) -> str:
-        return re.findall(r"reply in the chat:   run (\w+)", self.shown[-1])[0]
+        return re.findall(r"The approval \((\w+)\)", self.shown[-1])[0]
 
     def checked(self, text: str = GOOD) -> tuple[Path, dict]:
         path = self.script(text)
@@ -1524,7 +1600,7 @@ class Approval(ScriptTestCase):
         self.assertIn(words, str(e.exception))
         self.assertFalse((path.parent / "results").exists())
 
-    def test_the_code_is_in_the_chat_the_page_and_the_window(self):
+    def test_the_queries_are_in_the_chat_and_the_window(self):
         self.start()
         path, out = self.checked()
         code = self.code()
@@ -1532,9 +1608,9 @@ class Approval(ScriptTestCase):
         self.assertIn("as_of_date IN ('2025-09-30', '2026-03-26')", self.shown[-1])
         self.assertEqual(out["code"], code)
         message = out["report"].split(api.RULE)[1]
-        self.assertIn(f"**To approve:** Reply `run {code}`", message)
-        self.assertIn(f"run {code}", (path.parent / "plan.html").read_text(encoding="utf-8"))
-        self.assertIn(f"Stop here and wait. Only when the analyst replies `run {code}`", out["report"])
+        self.assertIn("as_of_date IN ('2025-09-30', '2026-03-26')", message)
+        self.assertIn("**To approve:** reply `yes`", message)
+        self.assertIn(f"Only when the analyst's reply says yes: python -m kit run", out["report"])
         self.assertNotEqual(code, runner.sha(GOOD)[:6])                              # random, for this plan only
         done = api.run(str(path), code.upper())
         self.assertEqual(done["status"], "answered", done["report"])
@@ -1554,23 +1630,38 @@ class Approval(ScriptTestCase):
             self.assertIn("broker`", text)                                   # the command that starts the new one
         self.assertIn("CHECK WAITS", out["report"])
 
-    def test_explore_reads_names_freely_and_other_columns_with_a_code(self):
+    def test_every_query_outside_a_script_waits_for_its_own_yes(self):
         self.start()
-        self.assertIn("Financing", api.explore(["prime finance"]))
-        self.assertIn("Columns of usage_limits", api.explore([], "usage_limits"))
-        self.assertIn("FX Forwards", api.explore([], "usage_limits", "product", None, ["as_of_date=2026-03-26"]))
-        self.assertEqual(self.shown, [])                                        # no approval asked
-        ask = api.explore([], "usage_limits", "fiscal_quarter")
-        code = self.code()
-        self.assertIn(f"Reply `run {code}`", ask)
-        with self.assertRaises(ValueError):
-            api.explore([], "usage_limits", "fiscal_quarter", "aaaaaa")
-        self.assertIn("FY2025Q3", api.explore([], "usage_limits", "fiscal_quarter", code))
-        out = api.state_dir() / "profiles" / "x.csv"                            # the caches take nothing else
-        reply = broker.send(api.state_dir(), {"op": "sql", "sql": "SELECT SUM(amount) FROM usage_limits WHERE " + " AND ".join(
-            f"{c} = {c}" for c in ("partition_key", "scenario", "resource", "version", "method", "entity", "rule", "currency")),
-            "path": str(out), "run": None, "made": {"kind": "explore", "dataset": "usage_limits", "part": "sample"}})
-        self.assertFalse(reply["ok"])
+        for ask, holds in ((lambda: api.profile("usage_limits", True), "FROM usage_limits_dates"),
+                           (lambda: api.lookup("usage_limits", "division", [], True), "GROUP BY book_total, division"),
+                           (lambda: api.propose(BOOKS, "Which products are there on that date")["report"], BOOKS)):
+            said, queries = self.sent(ask)
+            self.assertEqual(queries, [])
+            self.assertIn("YES NEEDED", said)
+            self.assertIn(holds, said.split(gate.RULE)[1])                     # the SQL itself, in the chat
+            self.assertIn(holds, self.shown[-1])                               # and in the broker's window
+            code = self.code()
+            with self.assertRaises(ValueError):
+                api.approved("aaaaaa")
+            answer, queries = self.sent(lambda: api.approved(code))
+            self.assertTrue(queries, answer)
+            self.assertNotIn("YES NEEDED", answer)
+            with self.assertRaises(ValueError):
+                api.approved(code)                                             # once
+        self.assertIn("| FX Forwards |", answer)
+
+    def test_a_yes_covers_only_the_query_shown(self):
+        self.start()
+        api.propose(BOOKS)
+        token = broker.send(api.state_dir(), {"op": "begin", "code": self.code(), "sha": gate.sha([BOOKS])})["run"]
+        out = str(api.state_dir() / "queries" / "x.csv")
+        send = lambda sql, run=token: broker.send(api.state_dir(), {"op": "sql", "sql": sql, "path": out, "run": run, "rows": 2})
+        self.assertIn("not in the plan", send(BOOKS.replace("product", "division"))["error"])
+        self.assertIn("has not approved", send(BOOKS, None)["error"])
+        self.assertEqual(send(BOOKS)["rows"], 2)                                # cut to the rows asked for
+        no_filter = BOOKS.replace("scenario = 'USED'", "scenario = scenario")
+        reply = broker.send(api.state_dir(), {"op": "plan", "queries": [no_filter], "script": "x"})
+        self.assertIn("needs a filter on scenario", reply["error"])            # the broker checks for itself
 
     def test_the_script_hash_is_not_a_code(self):
         self.start()
@@ -1624,15 +1715,17 @@ class Approval(ScriptTestCase):
         broker.send(state, {"op": "end", "run": token})
         self.assertFalse(send(TWO_DATES)["ok"])
 
-    def test_the_caches_take_only_the_kits_own_queries(self):
+    def test_the_caches_take_only_approved_queries(self):
         self.start()
-        self.assertIn("Looked up", api.lookup("usage_limits", "division", ["Markets"], True))
-        self.assertNotIn("Only the kit", api.profile("usage_limits", True))
-        out = str(api.state_dir() / "lookups" / "x.csv")
-        for made in (None, {"kind": "lookup", "dataset": "usage_limits", "column": "division"},
-                     {"kind": "profile", "dataset": "usage_limits"}, {"kind": "lookup"}):
-            reply = broker.send(api.state_dir(), {"op": "sql", "sql": TWO_DATES, "path": out, "made": made})
-            self.assertFalse(reply["ok"], made)
+        for sub in broker.CACHES:
+            reply = broker.send(api.state_dir(), {"op": "sql", "sql": TWO_DATES, "path": str(api.state_dir() / sub / "x.csv")})
+            self.assertFalse(reply["ok"], sub)
+
+    def test_a_query_without_a_broker_says_what_to_do(self):
+        said = api.propose(BOOKS)["report"]
+        self.assertIn("QUERY WAITS: nothing was sent", said)
+        self.assertIn("broker`", said)
+        self.assertNotIn("run --plan", said)
 
     def test_check_waits_for_the_broker(self):
         path = self.script(GOOD)
@@ -1761,13 +1854,6 @@ class Pages(unittest.TestCase):
         self.assertEqual(text.splitlines()[1], "|---|---:|---:|---:|")
         self.assertIn("| A\\|B | 71,213 | 0.7868 |  |", text)
         self.assertIn("| C | 5 | 1,234.50 | 2 |", text)
-
-    def test_filters_lists_each_and_condition_with_subqueries_on_their_own_rows(self):
-        rows = runner.filters("WITH c AS (SELECT * FROM t WHERE k = 1) SELECT a FROM t WHERE partition_key = 'FY2025' "
-                              "AND (x = 1 OR y = 2) AND z IN (SELECT 1 FROM t WHERE q = 'v')")
-        self.assertEqual(rows, [("partition_key", "partition_key = 'FY2025'"), ("x, y", "x = 1 OR y = 2"),
-                                ("z", "z IN (<subquery>)"), ("k", "k = 1"), ("q", "q = 'v'")])
-        self.assertEqual(runner.filters("not sql at all ((("), [])
 
     def test_table_aligns_numbers_escapes_html_and_keeps_raw_values(self):
         from kit import pages

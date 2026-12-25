@@ -10,8 +10,8 @@ code.
 - **No arithmetic by the model.** The answer is a template whose numbers are references to script variables.
 - **Isolated runs.** Scripts run in a separate `python -I` process with restricted imports and no file writes.
 - **Sign-in stays with the analyst.** A login broker in the analyst's own terminal holds the password in memory;
-  the agent never sees it. For such a source each run needs a
-  one-time code, and only the queries of the plan you approve reach the lake.
+  the agent never sees it. The window lists
+  each query that waits, and only the queries you said yes to reach the lake.
 - **Synthetic data only** in this repository.
 
 ## Contents
@@ -133,9 +133,9 @@ What to know:
    the first command must be `kit.py start ... --profile` and each reply must start with `[Workflow N/5 · ...]`. If
    not, the rule is not loaded: check the open folder first.
 3. **Approvals.** Keep "Edit files" set to ask (each script edit is shown as a diff) and "Execute all commands" off
-   (`kit.py run`, the step that reads data, must always ask). "Execute safe commands" may be on: only
-   `kit.py status / skills / describe / check / new` touch no data. If your Cline asks for every action, nothing
-   changes: the procedure needs about four or five approvals per analysis.
+   (`kit.py run`, the only command that sends queries, must always ask), and YOLO mode off. "Execute safe commands" may
+   be on: every other `kit.py` command sends no query. If your Cline asks for every action, nothing
+   changes: the procedure needs about five approvals per analysis, two of them a "yes" in the chat.
 4. **Terminal.** If Cline says it cannot read the terminal's output ("shell integration unavailable"), update VS Code
    and set the default terminal profile to PowerShell, bash or zsh.
 
@@ -155,9 +155,8 @@ python "C:\Users\<you>\analysis\kit.py" broker
 - Enter your user ID and password **there, never in the chat**. They stay in that window's memory only. A wrong
   password is reported and asked again (three tries).
 - **Leave the window open** while you work. Ctrl+C stops it. Start it again each working session.
-- **You approve each run in the chat.** When a script passes its check, the chat message and `plan.html` show a one-time
-  code (this window lists the queries and the code too). Reply `run <code>` if the queries are what you want. A code
-  works once, within 30 minutes.
+- **You approve every query in the chat.** The message shows the exact SQL (this window lists it too). Reply `yes` if it
+  is what you want. A yes covers only those queries, once, within 30 minutes; the window sends nothing else.
 - If `kit.py status` says "A broker was started but does not answer", its window was closed (start it again) or a
   security tool blocks local connections (127.0.0.1) for Python: the line gives the error.
 - If the sign-in keeps failing with the right password, run `python "<workspace>\kit.py" signin-test` in the same
@@ -173,19 +172,21 @@ recorded by the kit).
 | Step | What you say or do | What the agent does | What you check before you go on |
 |---|---|---|---|
 | 1 Setup | Start a chat: "Check the setup" (or ask your question straight away) | Runs `kit.py status` and tells you which data sources are ready, then offers numbered next steps | Every source you need says READY. If not, follow the steps it gives (step 4 above) |
-| 2 Agree the request | Ask in your own words in a **new** chat, e.g. "How has RWA moved since the quarter end?" | Runs `kit.py start ... --profile`: what your words mean in the data (checked against the cached data dictionaries), the skill that fits, and the dates loaded. Asks you, with numbered choices, about any open name, a relative date ("lately", "last quarter") or a missing measure, period or slice, then sends the whole request back as bullets | Each name and date in the bullets. Reply "agree", or say what to change. It must not guess a period or slice |
-| 3 Script | Approve each edit (shown as a diff) | Writes `runs/<folder>/analysis.py`, one cell per step, and runs `kit.py check` until the checks pass. Then writes **the plan** to `runs/<folder>/plan.html` and sends you a short message with a link to it. Open it in your browser: each step shows what it reads; click a query to unfold its SQL and a table of its filters; then a "Before you approve, check" list and the code | The dates or period, the fiscal year, the slice and the business filters in the filter table. Reply `run <code>` to approve, or say what to change |
-| 4 Run and answer | Reply `run <code>` (the code is on the `To approve` line of the plan message, and in `plan.html`); approve the `kit.py run ... --plan <code>` command when your tool asks | Runs the checked script, writes **the answer** to `runs/<folder>/answer.html` and sends you its text with a link to the page. The page has the answer, any charts (ask the agent for one: it writes `page.json` and redraws the page without re-running), the result tables (each with a Copy button that pastes into Excel), each step as it ran with its queries folded under it, and a table of where each number comes from (the script variable). `answer.xlsx` beside it holds the same tables for Excel | The numbers come only from the answer and its tables. `answer.html` shows which script variable each number is |
+| 2 Agree the request | Ask in your own words in a **new** chat, e.g. "How has RWA moved since the quarter end?" | Runs `kit.py start ... --profile`: what your words mean in the data (checked against the cached data dictionaries), the skill that fits, and the dates loaded. The first time each day it shows you the small queries that read names and dates and waits for your `yes`. Asks you, with numbered choices, about any open name, a relative date ("lately", "last quarter") or a missing measure, period or slice, then sends the whole request back as bullets | Each name and date in the bullets. Reply "agree", or say what to change. It must not guess a period or slice |
+| 3 Script | Approve each edit (shown as a diff) | Writes `runs/<folder>/analysis.py`, one cell per step, and runs `kit.py check` until the checks pass. Then sends you every query's SQL in the chat, with the names it settled and anything to look at | The dates or period, the fiscal year, the slice and the business filters in the SQL. Reply `yes` to approve, or say what to change |
+| 4 Run and answer | Reply `yes`; approve the `kit.py run` command when your tool asks | Runs the checked script, writes **the answer** to `runs/<folder>/answer.html` and sends you its text with a link to the page. The page has the answer, any charts (ask the agent for one: it writes `page.json` and redraws the page without re-running), the result tables (each with a Copy button that pastes into Excel), each step as it ran with its queries folded under it, and a table of where each number comes from (the script variable). `answer.xlsx` beside it holds the same tables for Excel | The numbers come only from the answer and its tables. `answer.html` shows which script variable each number is |
 | 5 Next steps | Reply with a number, or ask a follow-up | Offers 2 to 5 numbered options: a drill-down, other dates, another breakdown, how a number was made, a new analysis | A follow-up goes back to step 2 on the same script |
 
 - A follow-up on the same analysis (other dates, another breakdown) stays in the same task; a different question
   goes to a new task.
-- If a run fails, the agent fixes the script, checks it again and sends you the new plan in full before asking to
+- **Not sure of a name?** Say so. The agent searches the data dictionaries and can write a small query to look in the
+  source, also at columns the data specification leaves out. You see and approve that query like any other.
+- If a run fails, the agent fixes the script, checks it again and sends you the new queries in full before asking to
   run again. After three failed runs on the same problem it stops and offers you options.
 - When you reject an edit or a result, give a reason: the agent treats it as outranking its plan.
 - To use a file of your own, put it in the input folder that `kit.py status` shows and tell the agent its name.
 - **A large extract** (e.g. 50,000 rows for Excel): say so. The agent adds a "Large extract" line to the script, and
-  the plan page shows it for your approval.
+  its message with the queries shows it for your approval.
 - **Japanese (or other non-English) Windows** works unchanged: every file is UTF-8, names are matched after Unicode
   normalisation (half-width ｶﾅ = カナ), and a partial Japanese name is offered for you to confirm. In PowerShell the
   agent puts words containing `$` in single quotes.
@@ -193,7 +194,7 @@ recorded by the kit).
 ## 6. Results and re-running
 
 Each analysis folder `runs/<date>-<title>/` keeps `analysis.py` (the script: the audit trail), `history/` (every
-version run), `plan.html` and `answer.html`, `answer.xlsx`, `record.json` (the last run's queries and values) and
+version run), `answer.html`, `answer.xlsx`, `record.json` (the last run's queries and values) and
 `results/` (the query results, hidden from the agent).
 
 To re-run an analysis yourself, or to give it to someone who has no kit, use `analysis_standalone.py` beside the
@@ -222,9 +223,9 @@ Check what changed for you in [CHANGELOG.md](CHANGELOG.md): each entry says what
 | `Broker ready for` names another folder | You ran another workspace's `kit.py`: stop it and use the full path that `kit.py status` prints |
 | A source shows NEEDS THE KIT'S ADMINISTRATOR | The status line says what is missing (a connector, the pyodbc package, local data): for the kit's administrator |
 | The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly) | Reject it with the reason "only through kit.py", and run `kit init` on the workspace if its rules are old |
-| "has not passed `kit.py check`" or "needs `--plan <code>`" | Normal: the agent checks again and sends you the plan; reply `run <code>` once you have read it |
-| No run code anywhere | It is on the `To approve` line in the chat and at the end of `plan.html`. If it is missing, tell the agent "I see no code": it checks again. A broker opened before a kit update cannot give one: the check then says how to restart it |
-| `CHECK WAITS`, or "not a code the broker is waiting for" | The broker is not running, or the code was used, replaced or is over 30 minutes old: start the broker if needed (step 4), let the agent check again and use the new code |
+| "has not passed `kit.py check`" or "needs `--plan <code>`" | Normal: the agent checks again and sends you the queries; reply `yes` once you have read them |
+| The agent asks for a yes but shows no SQL | It shortened the message. Say "show me the queries", and say yes only when you see them |
+| `CHECK WAITS`, or "not a code the broker is waiting for" | The broker is not running, or the yes was used, replaced or is over 30 minutes old: start the broker if needed (step 4), let the agent check again and say yes to the new message |
 
 More cases, and the Claude Code setup, are in [docs/deploy_kit.md](docs/deploy_kit.md).
 

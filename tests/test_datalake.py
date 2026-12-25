@@ -1,7 +1,7 @@
 """Read-only data lake: SQL guard and the local SQLite stand-in (synthetic CSVs)."""
 import sqlite3
 
-from agent import datalake
+from agent import connectors, datalake
 from agent.datalake import LakeError, check_select
 
 from tests.helpers import STD, TempDirs
@@ -75,6 +75,59 @@ class SqlGuard(TempDirs):
         with self.assertRaisesRegex(LakeError, "scenario"):
             check_required_filters(f"WITH l AS (SELECT MAX(d) m FROM big WHERE fy = 'FY2025') "
                                    f"SELECT SUM(x) FROM big WHERE {ok} AND d = (SELECT m FROM l)", req)
+
+
+class Dialects(TempDirs):
+    """A query is read, checked and limited in the dialect of the source it is sent to (DIALECT in connector.py)."""
+    WHERE = f"WHERE {STD} AND scenario = 'USED' AND resource = 'RWA'"
+
+    def use(self, name: str) -> None:
+        connectors.OVERRIDES["sample_lake"] = {"dialect": name}
+
+    def test_each_dialects_own_sql_is_read_and_limited_in_it(self):
+        for name, columns, limit in [("tsql", "TOP 5 [product]", "TOP 9"), ("oracle", '"PRODUCT"', "FETCH FIRST 9 ROWS ONLY"),
+                                     ("teradata", "TOP 5 product", "TOP 9"), ("impala", "`product`", "LIMIT 9"),
+                                     ("db2", '"PRODUCT"', "FETCH FIRST 9 ROWS ONLY"), ("trino", '"product"', "LIMIT 9"),
+                                     ("sqlserver", "TOP 5 [product]", "TOP 9")]:
+            with self.subTest(name):
+                self.use(name)
+                sql = f"SELECT {columns} FROM usage_limits {self.WHERE}"
+                self.assertIsNone(datalake.static_problem(sql))
+                self.assertEqual(datalake.parse(sql)[1], name)
+                self.assertIn(limit, datalake.limit_sql(sql, 9, name))
+                self.assertIn(limit.replace("9", "10"), connectors.dataset_doc("usage_limits"))     # what the agent is told
+
+    def test_filters_are_found_in_every_dialect(self):
+        """A dialect's own syntax must not hide a missing filter, a second dataset or a write."""
+        for name, quoted in [("tsql", "[{}]"), ("trino", '"{}"'), ("hive", "`{}`")]:
+            self.use(name)
+            q = quoted.format
+            with self.subTest(name):
+                bad = f"SELECT {q('product')} FROM usage_limits {self.WHERE}".replace("scenario = 'USED'", f"{q('scenario')} = {q('scenario')}")
+                self.assertIn("needs a filter on scenario", datalake.static_problem(bad))
+                self.assertIn("secret", datalake.static_problem(f"SELECT a FROM {q('secret')}"))
+                self.assertIsNotNone(datalake.static_problem(f"DELETE FROM {q('usage_limits')}"))
+
+    def test_a_query_no_dialect_can_read_is_not_sent(self):
+        self.use("trino")
+        self.assertIn("could not be read as SQL, so it is not sent", datalake.static_problem("SELECT TOP 5 FROM WHERE [x"))
+
+    def test_an_unknown_dialect_is_named_and_stops_only_its_own_source(self):
+        self.use("sybase9")
+        self.assertIn("DIALECT = 'sybase9' is not a dialect", datalake.static_problem(f"SELECT product FROM usage_limits {self.WHERE}"))
+        self.assertIn("sybase9", connectors.dataset_doc("usage_limits"))
+        self.assertIsNone(datalake.static_problem("SELECT desk_code FROM desk_risk WHERE metric = 'VaR_1D_99'"))
+        from kit import api
+        self.assertIn("NEEDS THE KIT'S ADMINISTRATOR", api.status())
+
+    def test_no_function_or_file_in_from(self):
+        self.use("tsql")
+        self.assertIn("no function or file in FROM", datalake.static_problem("SELECT * FROM OPENROWSET('a', 'b', 'c') AS x"))
+
+    def test_dates_written_as_dates_are_sized_and_filtered(self):
+        from kit import settle
+        tree = datalake.parse("SELECT 1 FROM usage_limits WHERE as_of_date BETWEEN DATE '2026-01-01' AND CAST('2026-01-31' AS DATE)")[0]
+        self.assertEqual(settle._date_range(tree.args["where"], lambda n: True, "as_of_date"), ("2026-01-01", "2026-01-31"))
 
 
 USAGE_RWA = f"scenario = 'USED' AND resource = 'RWA' AND {STD}"

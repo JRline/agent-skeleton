@@ -16,7 +16,7 @@ Or tell me what you need.
   slice or breakdown, a drill-down), showing how a number was made (its cell and SQL), describing a dataset, using
   an input file, or signing in through the broker.
 - When the analyst replies with a number, do that option. Do not ask again.
-- Before a run, send the check's message (it points to `plan.html`) instead of a menu: its `run <code>` reply is the choice, and any
+- Before a query is sent, send the kit's message with it instead of a menu: a yes is the choice, and any
   other reply is feedback (05-feedback).
 
 Options by stage:

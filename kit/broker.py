@@ -156,9 +156,8 @@ def _accept_loop(listener, runs: Path, relogin, stop, state: Path | None = None)
             return
 
 
-APPROVALS = 3          # in the ping reply: this broker knows `kit explore`'s queries (3) and gives `kit check` the plan's
-                       # code (2). One started before that shows the code only in its window (1) or knows no plans (no
-                       # number): it must be restarted
+APPROVALS = 5          # in the ping reply: every query needs an approval, the kit's own too, and is read in its source's
+                       # dialect (5). A broker with an older number, or none, works by older rules: it must be restarted
 
 
 def state_of(state: Path) -> str:
@@ -168,30 +167,11 @@ def state_of(state: Path) -> str:
     return "off" if reply is None else "on" if reply.get("approvals") == APPROVALS else "old"
 
 
-CACHES = ("lookups", "profiles")      # the kit's folders (in .kit/) for what `kit lookup`, `profile` and `explore` read
+CACHES = ("lookups", "profiles", "queries")      # the kit's folders (in .kit/) for results that are not a script's
 
 
 def show(text: str) -> None:
     print(text, flush=True)
-
-
-def written_by_kit(request: dict) -> bool:
-    """Whether a lookup, profile or explore query is the one the kit writes for that dataset (built again here), so the caches
-    cannot carry any other SQL past the analyst's approval."""
-    from . import explore, lookup, profile     # they import runner, which imports this module
-    made = request.get("made") or {}
-    try:
-        if made.get("kind") == "lookup":
-            return request["sql"] == lookup.build(made["dataset"], made["column"])[0]
-        if made.get("kind") == "profile":
-            return request["sql"] in profile.queries(made["dataset"], bool(made.get("scan")))
-        if made.get("kind") == "explore":
-            return request["sql"] == explore.build(made["dataset"], made["part"], str(made.get("column") or ""),
-                                                   [str(c) for c in made.get("columns") or []],
-                                                   [str(w) for w in made.get("where") or []])
-    except (KeyError, TypeError, ValueError, datalake.LakeError):
-        pass
-    return False
 
 
 def handle(request: dict, runs: Path, relogin=None, state: Path | None = None, book: dict | None = None) -> dict:
@@ -199,6 +179,8 @@ def handle(request: dict, runs: Path, relogin=None, state: Path | None = None, b
     holds the approvals; without one, no query on a source that needs a sign-in is approved."""
     op, book = request.get("op"), book if book is not None else approval.new_book()
     if op == "plan":
+        if "queries" in request:
+            return approval.propose_queries(book, [str(q) for q in request["queries"]], str(request.get("script", "")), show)
         return approval.propose(book, str(request.get("text", "")), str(request.get("script", "")), show)
     if op == "begin":
         return approval.begin(book, str(request.get("code", "")), str(request.get("sha", "")), show)
@@ -223,17 +205,14 @@ def _query(request: dict, runs: Path, relogin, state: Path | None, book: dict) -
     try:
         lake = datalake.lake_for(sql)
         if lake.connector.needs_login:
-            if runs.resolve() in out.parents or request.get("run"):      # a script's run, or `kit explore` with a code
-                problem = approval.permitted(book, request.get("run"), sql)
-            else:
-                problem = None if written_by_kit(request) else ("Only the kit's own lookup, profile and explore queries may be "
-                                                                "saved in its caches.")
+            problem = approval.permitted(book, request.get("run"), sql)
             if problem:
                 print(f"{time.strftime('%H:%M:%S')} refused a query that was not approved.", flush=True)
                 return {"ok": False, "error": problem}
         started = time.monotonic()
+        keep = {"max_rows": int(request["rows"]), "cut": True} if request.get("rows") else {}
         try:
-            cols, rows = lake.export(sql, out)
+            cols, rows = lake.export(sql, out, **keep)
         except Exception:                          # a refused login may surface from the catalogue or the query
             name = lake.connector.name
             if not (relogin and lake.connector.needs_login and login_problem(name)):
@@ -243,7 +222,7 @@ def _query(request: dict, runs: Path, relogin, state: Path | None, book: dict) -
                 raise datalake.LakeError(f"{name} refused the sign-in. Ask the analyst to check their user ID and "
                                          "password in the broker's window.") from None
             lake = datalake.lake_for(sql)
-            cols, rows = lake.export(sql, out)
+            cols, rows = lake.export(sql, out, **keep)
         print(f"{time.strftime('%H:%M:%S')} {lake.connector.name}: {rows} rows -> {out.name}", flush=True)
         return {"ok": True, "columns": cols, "rows": rows, "seconds": round(time.monotonic() - started, 2),
                 "source": lake.connector.name}

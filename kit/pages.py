@@ -1,4 +1,4 @@
-"""plan.html and answer.html: what the analyst reads, as pages for a browser.
+"""answer.html: the final result, as a page for a browser. (What a run would do is approved in the chat.)
 
 Every page is the one predefined template, `kit/templates/page.html` (a warm, quiet look; self-contained: no
 external fonts, scripts or styles, so it opens offline and can be mailed). This module only fills its `{{title}}`,
@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import itertools
 import re
-from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from . import charts, runner, settle
+from . import charts, runner
 
-PLAN, ANSWER = "plan.html", "answer.html"
+ANSWER = "answer.html"
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "page.html"
 SLOT = re.compile(r"\{\{(title|mark|body)\}\}")
 TABLE_ROWS = 200          # rows of each answer table on the page; the full table is the CSV it names
@@ -25,52 +24,7 @@ COPY_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4a2 2 0
              '0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>')
 
 
-# ---------------------------------------------------------------- the two pages
-
-def plan_page(text: str, steps: list[dict], code: str, script: str, checklist: list[str], mark: str,
-              reused: dict[str, int] | None = None, notice: str = "") -> str:
-    """What a run would do, step by step, for the analyst to approve with `run <code>`. `notice`: what the analyst
-    must see first (a large extract), above everything else."""
-    ids = itertools.count(1)
-    title, request = header(text)
-    cells = _step_cells(text)
-    queries = [s for s in steps if s["op"] == "run_sql"]
-    number = {id(s): n for n, s in enumerate(queries, 1)}
-    body = [_card("Large extract", f'<p class="bad">{escape(notice)}</p>')] if notice else []
-    body += [_card("Nothing has read any data yet", facts([("Request", request or "(not recorded)"),
-                                                          ("Script", script),
-                                                          ("Checked", f"{datetime.now():%Y-%m-%d %H:%M}")]))]
-    words = settle.parse(text)
-    if words:
-        body.append(_card("Your words, as the data names them",
-                          '<p class="muted">The agent settled each of these before writing the queries. Check that '
-                          "each one is what you meant: the filters below use these names.</p>" +
-                          data_table([[w, became] for w, became in words.values()],
-                                     ["You wrote", "In the data"], next(ids))))
-    for i, cell in enumerate(cells, 1):
-        mine = [s for s in steps if s["cell"] == cell["number"]]
-        if not runner._written("\n" + cell["code"]):
-            body.append(_step(i, cell["short"], '<span class="chip">Not written yet</span>',
-                              '<p class="muted">Written after the steps before it have run and their result is '
-                              "seen: you approve it then, with its own plan.</p>"))
-            continue
-        reused = reused or {}
-        reads = ", ".join(f"query {number[id(s)]} on {s.get('source') or 'its source'}"
-                          + (f" (run {reused[s['text']]}'s saved result: nothing sent)" if s["text"] in reused else "")
-                          if s["op"] == "run_sql" else f"input file {s['text']}" for s in mine) or "no data (pandas only)"
-        panels = [_plan_query(number[id(s)], s, ids) for s in mine if s["op"] == "run_sql"]
-        panels.append(_fold("Code of this step", f"<pre>{escape(cell['code'])}</pre>"))
-        body.append(_step(i, cell["short"], f'<span class="chip">Reads: {escape(reads)}</span>', "".join(panels)))
-    if not cells:
-        body.append(_card("Steps", "<p>(no steps)</p>"))
-    body.append(_card("Before you approve, check", '<ul class="checks">' + "".join(
-        "<li>" + re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escape(c.lstrip("- "))) + "</li>" for c in checklist) + "</ul>"))
-    reply = f'<p>Reply in the chat: <span class="code">run {escape(code)}</span></p>'
-    body.append(_card("Your reply", reply +
-                      '<p class="muted">Or tell the agent what to change. This page is rewritten at every check; a '
-                      "changed script gets a new plan code.</p>"))
-    return page(f"Plan: {title}", mark.strip("*"), body)
-
+# ---------------------------------------------------------------- the page
 
 def answer_page(record: dict, run_dir: Path, text: str, script: str) -> tuple[str, int, list[str]]:
     """The answer, its charts (page.json) and tables, each step as it ran with its queries folded, and where each
@@ -115,20 +69,6 @@ def answer_page(record: dict, run_dir: Path, text: str, script: str) -> tuple[st
     body.append('<p class="muted">To re-run this analysis without the agent or the kit, or to share it: '
                 "analysis_standalone.py beside the script. This page is rewritten at every run.</p>")
     return page(f"Answer: {title}", "[Workflow 4/5 · Answer]", body), len(drawn), problems
-
-
-def _plan_query(n: int, s: dict, ids) -> str:
-    sql = s["text"] if s["literal"] else s.get("template")
-    filters = runner.filters(runner.parsable(sql)) if sql else []
-    summary = f"Query {n} on {s.get('source') or 'its source'}" + (f": {len(filters)} filters" if filters else "")
-    inner = ""
-    if not s["literal"]:
-        inner += ('<p class="muted">Completed when the script runs: each <code>{...}</code> is a value taken from '
-                  "an earlier step's result. The kit checks the full SQL again before sending it.</p>")
-    if filters:
-        inner += data_table([list(r) for r in filters], ["Column", "Condition"], next(ids))
-    shown = runner.pretty(sql) if sql and runner.parsable(sql) == sql else (sql or s["text"])   # a bare {x}: as written
-    return _fold(summary, inner + f"<pre>{escape(shown)}</pre>")
 
 
 # ---------------------------------------------------------------- components

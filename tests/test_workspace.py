@@ -47,6 +47,11 @@ class Workspace(unittest.TestCase):
     def test_the_procedure_from_start_to_answer_and_follow_up(self):
         said = self.kit("start", REQUEST, "--profile")
         self.assertIn("SETUP: READY", said)
+        self.assertIn("YES NEEDED", said)                                      # the names and dates: shown, not read
+        self.assertIn("SQL dialect: sqlite", said)
+        said = self.kit("run", "--plan", re.search(r"run --plan (\w+)", said).group(1))
+        self.assertIn("continues: same request", said)
+        self.assertIn("2026-03-26", said)
         self.assertIn("Markets → division = Global Markets", said)
         self.assertIn("[Workflow 2/5 · Agree the request]", said)
         self.assertNotIn("not an analysis workspace", said)
@@ -63,8 +68,8 @@ class Workspace(unittest.TestCase):
         self.assertIn("CHECK PASSED", said)
         code = re.search(r"--plan (\w+)", said).group(1)
         message = said.split("-" * 40 + "\n")[1]                               # what the agent sends the analyst
-        self.assertIn(f"**To approve:** Reply `run {code}`", message)
-        self.assertIn(f"run {code}", (path.parent / "plan.html").read_text(encoding="utf-8"))
+        self.assertIn("**To approve:** reply `yes`", message)
+        self.assertIn("```sql\nSELECT business_line", message)
         self.kit("run", script, code=2)                                        # no code: refused
         said = self.kit("run", script, "--plan", code)
         self.assertIn("ANSWERED", said)
@@ -114,7 +119,7 @@ class Workspace(unittest.TestCase):
             self.assertIn(f"kit.py {verb}", rule)
         for outcome in ("READY", "NEEDS THE ANALYST", "NEEDS THE KIT'S ADMINISTRATOR", "ASK", "NOT FOUND",
                         "CHECK FAILED", "CHECK WAITS", "CHECK PASSED", "answered", "Large extract", "page.json",
-                        "run <code>", "only the analyst's own message approves", "To approve", "sees no code", "glossary.md", "new conversation"):
+                        "YES NEEDED", "is not a yes", "A yes covers only the SQL in that one message", "glossary.md", "new conversation"):
             self.assertIn(outcome, rule)
         self.assertNotIn("kit-rules/", rule)                                    # sends the agent to no other file
         self.assertNotIn("AGENTS.md", rule)

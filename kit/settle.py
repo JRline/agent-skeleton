@@ -11,8 +11,8 @@ A. **Known values only.** Every literal filter on a dataset's declared dimension
 B. **Open names are answered.** `find`, `lookup` and `brief` record each of the analyst's words and its verdict
    (`.kit/names.json`). `kit new` writes them into the script's docstring under `Names:`, one line each:
    `- Markets → division = Global Markets (glossary)`, or `- loans → ? (ASK: SME Loans; Term Loans)` for one still
-   open. `kit check` refuses a script with an open line (`?`) or without a line for a word looked up since; the plan
-   page shows the lines first, so the analyst confirms what each word became when they approve.
+   open. `kit check` refuses a script with an open line (`?`) or without a line for a word looked up since; the
+   check's message shows the lines first, so the analyst confirms what each word became when they approve.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import re
 import time
 from pathlib import Path
 
-from agent import connectors
+from agent import connectors, datalake, dialects
 
 from . import names, private_folder
 
@@ -160,6 +160,10 @@ def known_values(state: Path, workspace: Path | None) -> dict[tuple[str, str], s
             for value in frame[col].unique():
                 if value:
                     add(name, col, value)
+    from . import query
+    for name, col, values in query.saved_names(state):       # names the agent's approved queries brought back
+        for value in values if col.lower() in dims.get(name, set()) else []:
+            add(name, col, value)
     for path in (state / "lookups").glob("*.csv") if (state / "lookups").is_dir() else []:
         dataset = path.stem.split("__")[0]
         with path.open(newline="", encoding="utf-8") as f:
@@ -172,11 +176,10 @@ def known_values(state: Path, workspace: Path | None) -> dict[tuple[str, str], s
 
 def value_problems(sql: str, known: dict[tuple[str, str], set[str]]) -> list[str]:
     """Literal filters on declared dimensions whose value the kit has not seen."""
-    import sqlglot
     from sqlglot import exp
     try:
-        tree = sqlglot.parse_one(sql)
-    except sqlglot.errors.ParseError:
+        tree, _ = datalake.parse(sql)
+    except datalake.LakeError:                   # the same reading as the SQL guard's, which reports it (check_sql)
         return []
     dims = _dimension_columns()
     used = [t.name for t in tree.find_all(exp.Table) if t.name in dims]
@@ -281,8 +284,8 @@ def _filter(node) -> tuple[str | None, list[str]]:
         items = [other]
     values = []
     for item in items:
-        if isinstance(item, exp.Literal):
-            values.append(item.this)
+        if (value := dialects.value(item)) is not None:
+            values.append(value)
         elif isinstance(item, (exp.Subquery, exp.Select)):
             values.append(f"<subquery {id(item)}>")
         else:
@@ -293,11 +296,10 @@ def _filter(node) -> tuple[str | None, list[str]]:
 def scan_problems(sql: str) -> list[str]:
     """MIN or MAX of a dataset's date column scans the whole table (a partition at best) to find one date. Where the
     dataset names a dates view, the profile already holds the first and latest dates: the script uses them."""
-    import sqlglot
     from sqlglot import exp
     try:
-        tree = sqlglot.parse_one(sql)
-    except sqlglot.errors.ParseError:
+        tree, _ = datalake.parse(sql)
+    except datalake.LakeError:                   # the same reading as the SQL guard's, which reports it (check_sql)
         return []
     found = connectors.datasets()
     problems = []
@@ -330,10 +332,9 @@ def _date_range(where, mine, column: str) -> tuple[str | None, str | None]:
             continue
         if isinstance(node, exp.Between):
             low, high = node.args.get("low"), node.args.get("high")
-            lo = low.this if isinstance(low, exp.Literal) else lo
-            hi = high.this if isinstance(high, exp.Literal) else hi
-        elif isinstance(node.expression, exp.Literal):
-            lo, hi = (node.expression.this, hi) if isinstance(node, (exp.GTE, exp.GT)) else (lo, node.expression.this)
+            lo, hi = dialects.value(low) or lo, dialects.value(high) or hi
+        elif (value := dialects.value(node.expression)) is not None:
+            lo, hi = (value, hi) if isinstance(node, (exp.GTE, exp.GT)) else (lo, value)
     return lo, hi
 
 
@@ -342,12 +343,11 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS, sizes: list | No
     and within its filters, times the dates and other columns grouped. Sizes come from the dictionary, never a guess:
     a lookup of the level (exact), else the dataset's profile (kit/profile.py, from its small views). A level or a
     date column neither has sized is reported: the agent profiles the dataset first, as an analyst checks it."""
-    import sqlglot
     from sqlglot import exp
     from . import profile
     try:
-        tree = sqlglot.parse_one(sql)
-    except sqlglot.errors.ParseError:
+        tree, _ = datalake.parse(sql)
+    except datalake.LakeError:                   # the same reading as the SQL guard's, which reports it (check_sql)
         return []
     found = connectors.datasets()
     problems = []

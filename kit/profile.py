@@ -10,10 +10,11 @@ this, and the dataset file names them:
   and the number of dates per split there.
 
 A part with no view declared is not profiled unless the analyst allows a scan (`--scan`): then the kit reads the
-dataset itself once, within its default filters (its partition), as one aggregate pass, and says so. That is worth
+dataset itself once, as one aggregate pass, within every filter its file requires (the defaults and `--where`; it asks
+for one that has no value), and says so. That is worth
 it when the alternative is worse: a script sending MAX(date) on every run, or a size check that cannot size a query.
-Two small aggregate queries at most, written by the kit, names and dates only (no amounts); the analyst approves
-them like a lookup. Kept for a day in `.kit/profiles/`.
+Two small aggregate queries at most, written by the kit, names and dates only (no amounts), sent
+after the analyst's yes (kit/gate.py). Kept for a day in `.kit/profiles/`.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from pathlib import Path
 
 from agent import connectors, datalake
 
-from . import private_folder, runner
+from . import filters, gate, private_folder
 
 FRESH_S = 24 * 3600
 VERSION = 3                 # what a profile holds; one cached by an older kit is read again (it may lack a count)
@@ -44,59 +45,47 @@ def _dates_spec(ds) -> tuple[str, list[str]]:
     return view.strip(), [c.strip() for c in by.split(",") if c.strip()]
 
 
-def _splits(ds, keep_defaults: bool) -> tuple[list[str], str]:
-    """For a query on the dataset itself: the required columns it splits by, and its WHERE. A required column with no
-    default value is split by (GROUP BY); with `keep_defaults` False, the columns that may be split by are, and their
-    defaults dropped (the dates of every version), keeping the partition and the other defaults."""
-    terms = [t.strip() for t in re.split(r"\s+AND\s+", ds.defaults, flags=re.I) if t.strip()] if ds.defaults else []
-    split = []
-    for options in ds.required:
-        cols = [c for c in options if c != "GROUP BY"]
-        has_default = any(re.match(rf"{re.escape(c)}\b", t, re.I) for c in cols for t in terms)
-        if "GROUP BY" in options and (not has_default or not keep_defaults):
-            split.append(cols[0])
-        elif not has_default:
-            raise ValueError(f"{ds.name} needs a filter on {' or '.join(cols)} with no default value: the kit's "
-                             "administrator adds one to its default_filters.")
-    if not keep_defaults:
-        terms = [t for t in terms if not any(re.match(rf"{re.escape(c)}\b", t, re.I) for c in split)]
-    return split, (" WHERE " + " AND ".join(terms)) if terms else ""
+def _view_where(view) -> str:
+    """A small view's own required filters hold too: it has no `--where`, so they come from its default filters."""
+    try:
+        where = filters.clause(view)
+    except filters.NeedsFilter as e:
+        raise ValueError(f"{view.name} requires a filter on {', '.join(e.columns)} with no default value, so it was not "
+                         "read: the kit's administrator adds one to its default_filters.") from None
+    return f" WHERE {where}" if where else ""
 
 
-def build(name: str, scan: bool = False) -> dict[str, str]:
+def build(name: str, scan: bool = False, where: list[str] | None = None) -> dict[str, str]:
     """The profile's queries: {"levels": sql, "dates": sql}, each on a small view, or with `scan` on the dataset
-    itself where it names no view."""
+    itself where it names no view: then within every required filter (its defaults and `where`)."""
     ds, found = _dataset(name)
-    queries = {}
+    queries, limits = {}, ""
+    if scan and ((ds.dimensions and not ds.dictionary) or (ds.date_column and not ds.dates)):
+        limits = filters.clause(ds, where)
+        limits = f" WHERE {limits}" if limits else ""
     columns = [c for levels in ds.dimensions for c in levels]
     if not ds.dictionary and columns and scan:
-        split, where = _splits(ds, keep_defaults=True)
-        counts = ", ".join(f"COUNT(DISTINCT {c}) AS {c}" for c in dict.fromkeys(columns) if c not in split)
-        group = f" GROUP BY {', '.join(split)}" if split else ""
-        queries["levels"] = f"SELECT {''.join(c + ', ' for c in split)}{counts} FROM {ds.name}{where}{group}"
+        counts = ", ".join(f"COUNT(DISTINCT {c}) AS {c}" for c in dict.fromkeys(columns))
+        queries["levels"] = f"SELECT {counts} FROM {ds.name}{limits}"
     if ds.dictionary and columns:
         view = found.get(ds.dictionary)
         if view is None:
             raise ValueError(f"{name} names {ds.dictionary} as its dictionary, which is not an enabled dataset.")
-        where = f" WHERE {view.defaults}" if view.defaults else ""
         counts = ", ".join(f"COUNT(DISTINCT {c}) AS {c}" for c in dict.fromkeys(columns))
-        queries["levels"] = f"SELECT {counts}, COUNT(*) AS paths_in_use FROM {view.name}{where}"   # a row per path
+        queries["levels"] = f"SELECT {counts}, COUNT(*) AS paths_in_use FROM {view.name}{_view_where(view)}"   # a row per path
     if not ds.dates and ds.date_column and scan:
-        split, where = _splits(ds, keep_defaults=False)
         d = ds.date_column
-        group = f" GROUP BY {', '.join(split)}" if split else ""
-        queries["dates"] = (f"SELECT {''.join(c + ', ' for c in split)}MIN({d}) AS first_date, MAX({d}) AS "
-                            f"latest_date, COUNT(DISTINCT {d}) AS dates FROM {ds.name}{where}{group}")
+        queries["dates"] = (f"SELECT MIN({d}) AS first_date, MAX({d}) AS latest_date, COUNT(DISTINCT {d}) AS dates "
+                            f"FROM {ds.name}{limits}")
     if ds.dates and ds.date_column:
         view_name, by = _dates_spec(ds)
         view = found.get(view_name)
         if view is None:
             raise ValueError(f"{name} names {view_name} as its dates view, which is not an enabled dataset.")
         d = ds.date_column
-        where = f" WHERE {view.defaults}" if view.defaults else ""
         group = f" GROUP BY {', '.join(by)}" if by else ""
         queries["dates"] = (f"SELECT {''.join(c + ', ' for c in by)}MIN({d}) AS first_date, MAX({d}) AS latest_date, "
-                            f"COUNT(DISTINCT {d}) AS dates FROM {view.name}{where}{group}")
+                            f"COUNT(DISTINCT {d}) AS dates FROM {view.name}{_view_where(view)}{group}")
     for sql in queries.values():
         datalake.check_required_filters(sql, datalake.required_filters())
     return queries
@@ -105,14 +94,14 @@ def build(name: str, scan: bool = False) -> dict[str, str]:
 def dictionary_sql(ds) -> str:
     """The query that caches a small dictionary view whole: every path in use, names only."""
     view, columns = connectors.datasets()[ds.dictionary], list(dict.fromkeys(c for h in ds.dimensions for c in h))
-    where = f" WHERE {view.defaults}" if view.defaults else ""
-    return f"SELECT {', '.join(columns)} FROM {view.name}{where} GROUP BY {', '.join(columns)}"
+    return f"SELECT {', '.join(columns)} FROM {view.name}{_view_where(view)} GROUP BY {', '.join(columns)}"
 
 
-def queries(name: str, scan: bool = False) -> list[str]:
-    """Every query a profile of this dataset may send: the broker accepts no other from `kit profile`."""
+def queries(name: str, scan: bool = False, where: list[str] | None = None) -> list[str]:
+    """Every query a profile of this dataset may send, for the analyst to approve together. The last one, the whole
+    dictionary, is sent only when the first shows it is small."""
     ds, _ = _dataset(name)
-    return [*build(name, scan).values()] + ([dictionary_sql(ds)] if ds.dictionary and ds.dimensions else [])
+    return [*build(name, scan, where).values()] + ([dictionary_sql(ds)] if ds.dictionary and ds.dimensions else [])
 
 
 def _path(state: Path, name: str) -> Path:
@@ -130,24 +119,29 @@ def cached(state: Path, name: str) -> dict | None:
     return prof if fresh else None
 
 
-def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> dict:
+def read(name: str, state: Path, refresh: bool = False, scan: bool = False,
+         where: list[str] | None = None) -> dict:
     """The profile, from the cache when fresh, else from the small views (the queries `build` writes); with `scan`,
     from the dataset itself where it names no view."""
     import pandas as pd
-    if not refresh and (prof := cached(state, name)) and (not scan or prof.get("scanned") is not None):
+    same = lambda prof: prof.get("scanned") is not None and prof.get("where") == (where or [])
+    if not refresh and (prof := cached(state, name)) and (not scan or same(prof)):
         return prof
-    todo = build(name, scan)
-    made = {"kind": "profile", "dataset": name, "scan": scan}      # the broker writes the queries again from this
+    try:
+        todo = build(name, scan, where)
+    except filters.NeedsFilter as e:
+        raise filters.explain(e, _dataset(name)[0], state) from None
+    gate.need(queries(name, scan, where))          # all of them in one yes
     folder = _path(state, name).parent
     folder.mkdir(parents=True, exist_ok=True)
     ds, _ = _dataset(name)
     scanned = [part for part, sql in todo.items() if f" FROM {ds.name}" in sql + " "]
     prof = {"v": VERSION, "dataset": name, "at": time.time(), "queries": todo, "levels": {}, "dates": [], "by": [],
-            "scanned": scanned if scan else None}
+            "scanned": scanned if scan else None, "where": where or []}
     started = time.monotonic()
     if "levels" in todo:
         out = folder / f"{name}__levels.csv"
-        runner.send(todo["levels"], out, made=made)
+        gate.send(todo["levels"], out)
         df = pd.read_csv(out)                           # one row, or one per split when it scanned: the most
         dims = dict.fromkeys(c for levels in ds.dimensions for c in levels)
         numeric = pd.api.types.is_numeric_dtype                 # counts are numbers; split columns hold names
@@ -158,12 +152,12 @@ def read(name: str, state: Path, refresh: bool = False, scan: bool = False) -> d
                 columns = list(dims)
                 sql = dictionary_sql(ds)
                 datalake.check_required_filters(sql, datalake.required_filters())
-                runner.send(sql, folder / f"{name}__dictionary.csv", made=made)
+                gate.send(sql, folder / f"{name}__dictionary.csv")
                 prof["queries"]["dictionary"] = sql
                 prof["dictionary"] = {"rows": prof["paths"], "columns": columns}
     if "dates" in todo:
         out = folder / f"{name}__dates.csv"
-        runner.send(todo["dates"], out, made=made)
+        gate.send(todo["dates"], out)
         df = pd.read_csv(out, dtype=str, keep_default_na=False)
         prof["by"] = [c for c in df.columns if c not in ("first_date", "latest_date", "dates")]
         prof["dates"] = df.to_dict("records")
@@ -234,7 +228,8 @@ def report(name: str, prof: dict, table) -> str:
     """What the agent reads: levels per hierarchy and the dates loaded per split; what was not profiled."""
     ds, _ = _dataset(name)
     age = int((time.time() - prof["at"]) // 60)
-    how = (f"by scanning {name} within its default filters ({', '.join(prof['scanned'])})" if prof.get("scanned")
+    how = (f"by scanning {name} within its required filters, {filters.clause(ds, prof.get('where')) or 'none'} "
+           f"({', '.join(prof['scanned'])})" if prof.get("scanned")
            else "from its small views")
     lines = [f"### Profile {name} (read {age} min ago {how}; counts and dates only, kept a day)"]
     if prof["levels"]:

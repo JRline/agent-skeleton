@@ -10,6 +10,31 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **One path for every query: shown in the chat, checked, your "yes", then sent** (the owner's decision). Before, the
+  script had a plan page and a typed `run <code>`, while the kit's own lookups, profiles and exploring were sent with no
+  approval of their SQL. Now each query, whoever wrote it, is checked, its exact SQL is shown in the chat, and the
+  analyst answers "yes". `kit run --plan <code>` is the only command that sends anything (new `kit/gate.py`; `kit/api.py`,
+  `kit/approval.py`, `kit/broker.py`). The agent passes the code on; the analyst never types it. It works once, within 30
+  minutes, for exactly that text. The kit and the broker enforce that; they cannot see the chat, so that the agent waits
+  for the yes rests on the rule and on the host's own prompt for `kit run`.
+- **`kit explore` is gone.** It sent ready-made queries. The agent now writes its own small query in the source's dialect:
+  `kit check "SELECT ..." --why "<reason>"`, then the same yes (new `kit/query.py`; at most 5,000 rows; amounts, long date
+  ranges and columns the dataset's file does not describe are pointed out to the analyst). `kit find` matches vague
+  words loosely against the saved dictionaries and sends nothing (new `kit/near.py`).
+- **Each query is read, checked and limited in its source's own SQL dialect** (new `agent/dialects.py`, `agent/datalake.py`).
+  A query that cannot be read is not sent. `start` tells the agent which dialect to write; `kit status` reports a
+  `DIALECT` it does not know. A function or a file in FROM is refused.
+- **Required filters hold for every query.** The kit's own queries met a required filter without a default by matching
+  the column with itself, or split by it over the whole table. They now take it from `default_filters` or `--where`, else
+  they read nothing and answer `NEEDS A FILTER` with the values to choose from (new `kit/filters.py`). The check
+  is stricter for scripts too: a column matched with itself, `<>`, NOT, or one branch of an OR does not count.
+- **Only the answer is a page.** `plan.html` is no longer written (`kit/pages.py`); the check's message holds the queries.
+  **What this changes for you:** set `DIALECT` in every `connector.py` to the real database. Restart every running
+  broker, and run `kit init` again in each workspace. Keep "Execute all commands" and YOLO mode off in Cline. A script
+  that used `<>` on a required column is refused: write `=` or IN. Where a `dictionary` or `dates` view must be filtered
+  too, say so in that view's own file (docs/dataset_entry.md). The entries below that mention `run <code>`, `plan.html`,
+  the plan code or `kit explore` describe the version before this one. Not tried yet in a live Cline, on a real Windows PC or
+  on a database other than SQLite.
 - **Windows checkouts get CRLF line endings** (new `.gitattributes`: `* text=auto`). Git still stores LF, so diffs stay clean,
   and Mac and Linux checkouts keep LF. ZIP downloads from GitHub also stay LF. The kit works with either.
   **What this changes for you:** nothing to run; an existing checkout changes a file's line endings only when Git next

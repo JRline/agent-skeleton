@@ -77,9 +77,9 @@ class Dataset:
                 return levels[: [c.lower() for c in levels].index(column.lower()) + 1]
         return []
 
-    def doc(self, about: str = "") -> str:
-        """The dataset's whole documentation, as the agent reads it."""
-        head = [f"## {self.name} (connector {self.connector})", self.description]
+    def doc(self, about: str = "", sql: str = "") -> str:
+        """The dataset's whole documentation, as the agent reads it (`sql`: the source's dialect, agent/dialects.py)."""
+        head = [f"## {self.name} (connector {self.connector})", self.description, *([sql] if sql else [])]
         if self.required:
             head.append("Required filter: " + ", ".join(
                 " or ".join(f"`{c}`" for c in g if c != "GROUP BY") + (" (or GROUP BY)" if "GROUP BY" in g else "")
@@ -234,4 +234,6 @@ def dataset_doc(name: str) -> str:
     ds = datasets().get(name)
     if ds is None:
         return ""
-    return ds.doc(enabled()[ds.connector].about)
+    from .. import dialects
+    conn = enabled()[ds.connector]
+    return ds.doc(conn.about, dialects.hint(conn))

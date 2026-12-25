@@ -23,7 +23,7 @@ from pathlib import Path
 from agent import connectors
 from agent.skills import get_skill, list_skills
 
-from . import brief as _brief, explore, lookup as _lookup, names, profile as _profile, session, settle, \
+from . import brief as _brief, gate, lookup as _lookup, names, near, profile as _profile, session, settle, \
     status as _status
 
 DATASETS_SHOWN = 2          # datasets documented in full; any others the request touches are listed in one line
@@ -158,7 +158,7 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
                                                      and not h["where"].startswith("glossary"), "." not in h["where"]))
         _block(r, state)
         if r["verdict"] == "NOT FOUND":
-            r["near"] = explore.nearest(r["term"], workspace)
+            r["near"] = near.nearest(r["term"], workspace)
             r["nearest"] = [h["name"] for h in r["near"]] or r["nearest"]
         log(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
             r["hits"][0]["how"] if r["hits"] else "")
@@ -182,7 +182,7 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
             continue
         if prof:
             out += ["", _profile.report(name, prof, table)]
-        elif _profile.build(name):
+        elif connectors.datasets()[name].dictionary or connectors.datasets()[name].dates:
             out += ["", f"Profile of {name}: not read today. Before the script, add `--profile` to the next `start` "
                     "(with any lookups): levels and the dates loaded, from its small views, one approval."]
     for dataset, column, words, under in specs:
@@ -236,12 +236,15 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
     # Only adding names or lookups continues a session. A plain start is a new analysis, even with the same words:
     # the kit cannot see where a conversation begins, and a new conversation needs the full output.
     # `--profile` alone continues only a session that has not read the profile yet: the usual first command has it.
-    more = lookups or extra_names or (profile and not current.get("profiled")) if current else False
+    # One that waited for the analyst's yes goes on only when that yes runs the command again.
+    unread = not current.get("profiled") or (current["profiled"] == "waits" and gate.is_open()) if current else False
+    more = lookups or extra_names or (profile and unread) if current else False
     if more and _same(current["request"], request):
         session.set_(state, profiled=profile or current.get("profiled", False))
         skill = get_skill(current["skill"].get("name") or "") if current["skill"].get("name") else None
         part, open_words = meaning(request, extra_names, lookups, skill, workspace, state, command, table, log,
                                    docs=False, profile=profile)
+        _unread(state)
         return "\n".join([f"KIT START (session {current['id']} continues: same request; the documentation is "
                           "in its first output)", "", *part,
                           session.card(state, _options(open_words))])
@@ -255,7 +258,7 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
     new, previous = session.open_(state, request, skill.name if skill else None, ready)
     session.set_(state, profiled=profile and ready)
     out = [f"KIT START: session {new['id']} for this request. Everything this request needs is below: do not open "
-           f"or search files, and do not run status, skills or describe first. A vague name: `{command} explore \"<word>\"`."]
+           f"or search files, and do not run status, skills or describe first. A vague name: `{command} find \"<word>\"`."]
     if previous:
         out += ["", f"(Session {previous['id']} for \"{previous['request']}\" is closed. If this conversation "
                 "already worked on that analysis, tell the analyst: \"" + session.NEW_ANALYSIS + "\" and stop.)"]
@@ -265,11 +268,20 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
         return "\n".join(out + [session.card(state, [])])
     part, open_words = meaning(request, extra_names, lookups, skill, workspace, state, command, table, log,
                                profile=profile)
+    _unread(state)
     out += ["", *part, "", *skill_part(skill, request), "", *run_part(request, skill, command)]
     return "\n".join(out + [session.card(state, _options(open_words))])
 
 
+def _unread(state: Path) -> None:
+    """A profile that still waits for a yes was not read: the same command after it continues this session."""
+    if gate.asked:
+        session.set_(state, profiled="waits")
+
+
 def _options(open_words: list[str]) -> list[str]:
+    if gate.asked:                       # a query waits for a yes: its message comes first, and alone
+        return []
     if open_words:
         return ["Answer the open questions about the names (one message)",
                 "Change the request"]
