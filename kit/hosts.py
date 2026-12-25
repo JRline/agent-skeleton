@@ -1,9 +1,8 @@
 """`kit init --host <host> <folder>`: an analyst's workspace for one coding agent (docs/agent_kit.md §6).
 
-This is the only module that knows a host's file names. The card (content/card.md), the rules (content/rules/) and
-the skills are written once, host-neutral, and every host gets the same layout: the card, loaded every turn; the
-longer rules in kit-rules/ for reference; AGENTS.md (the index) and kit.py. Only where the card is loaded from and a
-few host files differ. Check the names against the host's documentation when it updates: they change between
+This is the only module that knows a host's file names. The card (content/card.md) and the skills are written once,
+host-neutral, and every host gets the same layout: the card, loaded every turn; AGENTS.md (the index) and kit.py. Only
+where the card is loaded from and a few host files differ. Check the names against the host's documentation when it updates: they change between
 versions.
 """
 from __future__ import annotations
@@ -21,22 +20,20 @@ from agent.connectors import parse_front_matter
 from . import private_folder
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
-RULES_DIR = KIT_ROOT / "content" / "rules"
 CARD_SOURCE = KIT_ROOT / "content" / "card.md"
 HOSTS = ("cline", "claude")
-RULES = "kit-rules"                 # the longer rules, for reference: no step depends on them
 # The card is the one rule file loaded every turn, and it holds every step by itself: a host may load nothing else
 # (not AGENTS.md, no skills, no workflows) and may ask a click per file read.
 CARD = {"cline": ".clinerules/00-kit.md",          # Cline loads every file in .clinerules/
-        "claude": f"{RULES}/00-kit.md"}            # Claude Code: imported by CLAUDE.md
-SKILLS = {"claude": ".claude/skills/{name}/SKILL.md"}   # hosts that pick skills themselves; `start` prints the skill
+        "claude": "kit-rules/00-kit.md"}           # Claude Code: imported by CLAUDE.md
+SKILLS = {"claude": ".claude/skills/{name}/SKILL.md"}   # hosts that pick skills themselves; `start` names the skill
 GLOBAL_RULES = {"cline": Path.home() / "Documents" / "Cline" / "Rules"}   # a host's rules for every folder
 MANIFEST = ".kit/generated.json"   # the files kit init wrote, so the next init can remove stale ones
 LEGACY = [".clinerules/02-script.md", ".clinerules/03-evidence.md", ".clinerules/04-feedback.md"]  # before the manifest
 
 LAUNCHER = '''"""The analysis kit for this workspace (written by kit init; run kit init again rather than editing it).
 
-Usage: python kit.py status | skills | describe | new | run   (python kit.py -h for details)
+Usage: python kit.py start | query | run   (python kit.py -h for the rest)
 """
 import subprocess
 import sys
@@ -60,7 +57,7 @@ sys.exit(cli.main())
 # every permission mode (an "ask" rule outranks an allow rule, auto mode and accepting edits). Ways round the script are
 # denied outright. The rules match the command as the agent types it, so they cover each way to call Python in both
 # shells; they catch slips, not intent: the broker's approval (kit/approval.py) is what cannot be talked round.
-SAFE_VERBS = ("status", "skills", "describe", "find", "check", "new", "page", "start", "brief", "lookup", "profile")
+SAFE_VERBS = ("status", "skills", "describe", "find", "query", "check", "new", "page", "start", "brief", "lookup", "profile")
 DATA_VERBS = ("run",)      # the only verb that sends a query, after the analyst's yes
 SHELLS, PYTHONS = ("Bash", "PowerShell"), ("python", "python3", "py")
 
@@ -105,18 +102,15 @@ def init(host: str, folder: str | Path) -> list[str]:
     command = python_command() + " kit.py"
     here = lambda text: text.replace("python kit.py", command)     # the command that works on this machine
     files = {"kit.py": LAUNCHER.format(kit=str(KIT_ROOT), python=sys.executable, command=command)}
-    rules = {f"{RULES}/{p.name}": with_paths(here(p.read_text(encoding="utf-8")), RULES)
-             for p in sorted(RULES_DIR.glob("*.md"))}
     card = CARD[host]
-    files.update(rules)
-    files[card] = with_paths(here(CARD_SOURCE.read_text(encoding="utf-8")), RULES)
+    files[card] = here(CARD_SOURCE.read_text(encoding="utf-8"))
     skills = {}
     if host in SKILLS:
         skills = {SKILLS[host].format(name=p.stem):
                   here(skill_text(p.read_text(encoding="utf-8"), p.stem, front_matter=True))
                   for p in sorted(config.SKILLS_DIR.glob("*.md")) if not p.name.startswith("_")}
         files.update(skills)
-    files["AGENTS.md"] = index(rules, skills, command, card)
+    files["AGENTS.md"] = index(skills, command, card)
     if host == "cline":
         files[".clineignore"] = "runs/*/results/\n.kit/\n"
     else:                    # Claude Code loads CLAUDE.md and the files it imports (@path): the index and the card
@@ -151,27 +145,18 @@ def remove_stale(root: Path, keep: set[str]) -> None:
             path.unlink()
 
 
-def with_paths(text: str, rules_dir: str) -> str:
-    """Rules name each other as "(06-next-steps)"; in a workspace that becomes the file's path, so an agent that
-    has not loaded a rule can open it instead of guessing where it is."""
-    return re.sub(r"\((0\d-[a-z-]+)\)", lambda m: f"(`{rules_dir}/{m.group(1)}.md`)", text)
-
-
-def index(rules: dict[str, str], skills: dict[str, str], command: str, card: str) -> str:
-    """The workspace's AGENTS.md: the card, every rule and skill file by its exact path, and the commands, so no
-    agent has to assume its host loaded a folder. The card is the procedure; the rules are reference."""
-    title = lambda text: next((line.lstrip("# ").strip() for line in text.splitlines() if line.startswith("# ")), "")
+def index(skills: dict[str, str], command: str, card: str) -> str:
+    """The workspace's AGENTS.md: where the card is and the main commands, for a tool that loads this file and not the card."""
     lines = ["# Instructions for the coding agent in this analysis workspace (written by kit init: do not edit)", "",
              f"The whole procedure is in `{card}`: follow it, and open it first if it is not in your context. The kit's",
-             "commands print the rest. The rule files below are background for people and rare cases: no step needs them.", "", "## Rules (reference)", ""]
-    lines += [f"{i}. `{rel}`: {title(text)}" for i, (rel, text) in enumerate(rules.items(), 1)]
-    lines += ["", "## Skills (ready-made analyses)", "",
-              "`start` prints the skill that matches the request in full; its steps become the script's cells.", ""]
-    lines += [f"- `{rel}`: {_first_sentence(text)}" for rel, text in skills.items()]
-    lines += ["", "## Commands", "",
-              f"`{command} start \"<request>\" | new \"<title>\" | check <script> | run <script> --plan <code> | "
-              "describe [<dataset>] | skills | status`.",
-              f"Only the analyst runs `{command} broker`, in their own terminal.", ""]
+             "commands print the rest.", "", "## Commands", "",
+             f"- `{command} start \"<question>\"`: first, for every data question",
+             f"- `{command} query \"SELECT ...\" --answer \"<title>\"`: checks a query and prints it for the analyst's yes; sends nothing",
+             f"- `{command} run --plan <code>`: sends it, only after the yes",
+             f"- `{command} -h`: the others. Only the analyst runs `{command} broker`, in their own terminal.", ""]
+    if skills:
+        lines += ["## Skills (methods for common analyses)", "", "`start` names the one that matches the request.", ""]
+        lines += [f"- `{rel}`: {_first_sentence(text)}" for rel, text in skills.items()] + [""]
     return "\n".join(lines)
 
 
@@ -190,7 +175,7 @@ def global_rule(host: str) -> str:
     return f"""# Analysis kit (for every folder)
 
 In a folder that has no `kit.py` yet, when the analyst asks a question about data, your first and only command is
-`{command} start "<the question, word for word>" --profile`. It sets the folder up for the analysis kit (one approval) and
+`{command} start "<the question, word for word>"`. It sets the folder up for the analysis kit (one approval) and
 starts the analysis; from then on follow the folder's own card (`{CARD[host]}`) and what the commands print.
 In a folder that has `kit.py`, this rule does nothing: the folder's own card applies.
 """
@@ -226,10 +211,9 @@ def skill_text(source: str, name: str, front_matter: bool = False) -> str:
     description = " ".join(x for x in (meta.get("description", ""), meta.get("when_to_use", "")) if x)
     datasets = [d.strip() for d in meta.get("datasets", "").split(",") if d.strip()]
     start = [f"# {name}", "", description, "",
-             f'Start with `python kit.py new "<short title>" --skill {name} --request "<the analyst\'s words>"`, '
-             "fill one cell per step below, `python kit.py check <script>` until it passes, send the analyst the "
-             "message it prints, then `python kit.py run <script> --plan <code>` once they reply yes."]
+             'Guidance for the method, not a form: start with `python kit.py start "<the analyst\'s words>"`, then use the steps '
+             "that fit, in as few queries as the question needs."]
     if datasets:
-        start.append("Before writing SQL, read " + ", ".join(f"`python kit.py describe {d}`" for d in datasets) + ".")
+        start.append("Data: " + ", ".join(datasets) + " (`start` prints what the query needs).")
     head = f"---\nname: {name}\ndescription: {json.dumps(description)}\n---\n" if front_matter else ""
     return head + "\n".join(start) + "\n\n" + body.strip() + "\n"

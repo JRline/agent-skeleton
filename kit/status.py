@@ -1,6 +1,6 @@
 """`kit status`: is the workspace ready, which data sources can be used now, and what the analyst can do next.
 
-The agent runs it at the start of every conversation (content/rules/02-setup.md). It reads settings and files
+The agent runs it when the setup needs a look, not before every question. It reads settings and files
 only: no query, no data rows, no password. The checks are deliberately cheap and certain; a connection to a real
 lake is proven by the first query, whose error the run report shows.
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 from agent import config, connectors, dialects
 from agent.skills import list_skills
 
-from . import broker
+from . import broker, session
 from .runner import markdown_table
 
 READY, ANALYST, ADMIN = "ready", "needs the analyst", "needs the kit's administrator"
@@ -106,7 +106,7 @@ def sign_in_steps(sources: list[str], workspace: Path, command: str, restart: bo
     folder, and `cd` in the Windows Command Prompt does not change drive, so `kit.py` alone may not be found or may
     be another folder's. Quoted, it works in PowerShell, the Command Prompt and macOS shells alike."""
     full = command.replace("kit.py", f'"{workspace / "kit.py"}"') if "kit.py" in command else command
-    return ["**[Workflow 1/5 · Setup] · Needs you, outside this chat**", "",
+    return [f"**{session.mark(1)} · Needs you, outside this chat**", "",
             "Do this in **your own terminal**: a new terminal window, or a VS Code terminal you open yourself "
             "(Terminal > New Terminal), not the one I use.",
             *(["First stop the broker that is open: press Ctrl+C in its window. It was started before the kit was "

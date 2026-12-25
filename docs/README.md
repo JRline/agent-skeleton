@@ -33,4 +33,4 @@ recipes for common changes, and the current status. `CLAUDE.md` only points Clau
   newest first, every change logged under Unreleased in the same commit.
 - [`extensions/README.md`](../extensions/README.md): a short note on the extension folders and their templates.
 - `extensions/connectors/<name>/datasets/*.md`: the dataset files themselves (shown by `kit describe`).
-- `content/rules/*.md`: the working rules `kit init` writes into each workspace.
+- `content/card.md`: the working rule `kit init` writes into each workspace.

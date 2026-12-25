@@ -34,6 +34,36 @@ class Skills(TempDirs):
                         "## Steps\n1. Go.\n")
         self.assertEqual((s.name, s.datasets, s.steps), ("x", ["usage_limits", "fx_rates"], ["Go."]))
 
+    def test_only_the_main_numbered_lines_are_steps(self):
+        """Sub-points, wrapped lines, code and headings are notes of a step: each one used to become an empty cell."""
+        s = parse_skill("""---
+name: x
+---
+## Steps
+Read this first.
+### Load
+1. Load the data,
+   both dates.
+   - required filters
+     1. version
+   ```sql
+1. SELECT 1
+   ```
+- a bullet at the edge
+### Compare
+2) Compare.
+\t* by division
+## Checks
+- c
+""")
+        self.assertEqual([t.split("\n")[0] for t in s.steps], ["Load the data,", "Compare."])
+        for note in ("Read this first.", "both dates.", "- required filters", "1. version", "1. SELECT 1", "a bullet at the edge"):
+            self.assertIn(note, s.steps[0])
+        self.assertIn("### Compare", s.steps[1])
+        self.assertIn("* by division", s.steps[1])
+        bullets = parse_skill("---\nname: x\n---\n## Steps\n- One\n  1. detail\n- Two\n")
+        self.assertEqual([t.split("\n")[0] for t in bullets.steps], ["One", "Two"])
+
     def test_bundled_skills_parse(self):
         names = {s.name for s in list_skills()}
         self.assertTrue({"usage_comparison", "usage_overview", "file_summary"} <= names)

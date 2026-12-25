@@ -20,7 +20,12 @@ from pathlib import Path
 from . import private_folder, settle
 
 FILE = "session.json"
-STAGES = {1: "Setup", 2: "Agree the request", 3: "Script", 4: "Answer", 5: "Next steps"}
+STAGES = {1: "Request", 2: "Query", 3: "Answer"}
+
+
+def mark(stage: int) -> str:
+    """The first line of a reply: where the analysis stands."""
+    return f"[Workflow {stage}/{len(STAGES)} · {STAGES[stage]}]"
 
 
 def load(state: Path) -> dict | None:
@@ -43,9 +48,9 @@ def open_(state: Path, request: str, skill: str | None, ready: bool) -> tuple[di
     previous = load(state)
     settle.drop_pending(state, f"dropped: session {previous['id']} ended" if previous else "dropped: new session")
     session = {"id": secrets.token_hex(2), "request": request, "started": time.time(),
-               "stage": 2 if ready else 1,
+               "stage": 1,
                "skill": {"name": skill},
-               "run": {"script": None, "state": "no script yet"}}
+               "run": {"script": None, "state": "no query yet"}}
     return _save(state, session), previous
 
 
@@ -67,38 +72,18 @@ def set_(folder: Path, **fields) -> dict | None:
     return None if session is None else _save(folder, {**session, **fields})
 
 
-def meaning_line(state: Path) -> str:
-    """The request's words and what each became, from the names the kit recorded (kit/settle.py)."""
-    done, still = [], []
-    for e in settle.pending(state):
-        if e["verdict"] == "USE" and e["candidates"]:
-            done.append(f"{e['term']} → {e['candidates'][0]}")
-        else:
-            still.append(e["term"])
-    parts = done + ([f"open: {', '.join(still)}"] if still else [])
-    if not parts and ((load(state) or {}).get("run") or {}).get("script"):
-        return "as in the script's Names lines"              # a script that passed its check took the words up
-    return "; ".join(parts) or "no names to settle"
-
-
 def card(state: Path, options: list[str]) -> str:
-    """The short card every command ends with while a session is open: the three parts and the next options."""
+    """The short card every command ends with while a session is open: where it stands and the next options."""
     session = load(state)
     if session is None:
         return ""
-    stage = session["stage"]
-    skill = session["skill"].get("name") or "none (a free question)"
     run = session["run"]
-    script = f"{run['script']}: " if run.get("script") else ""
-    lines = ["", "-" * 60,
-             f"SESSION {session['id']} · [Workflow {stage}/5 · {STAGES[stage]}]",
-             f"Request: {session['request']}",
-             f"Skill: {skill}",
-             f"Meaning: {meaning_line(state)}",
-             f"Run: {script}{run['state']}"]
+    still = [e["term"] for e in settle.pending(state) if e["verdict"] != "USE"]
+    lines = ["", "-" * 60, f"SESSION {session['id']} · {mark(session['stage'])} · {session['request']}",
+             (f"{run['script']}: " if run.get("script") else "") + run["state"]
+             + (f". Names still open: {', '.join(still)}" if still else "")]
     if options:
-        lines += ["NEXT (offer these to the analyst as numbered options, as written):",
-                  *[f"{i}. {o}" for i, o in enumerate(options, 1)]]
+        lines += ["NEXT (offer these to the analyst as numbered options):", *[f"{i}. {o}" for i, o in enumerate(options, 1)]]
     return "\n".join(lines)
 
 

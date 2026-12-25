@@ -3,10 +3,11 @@
 A skill file has front matter (name, description, when_to_use, datasets, and the older toolkits and references) and
 three sections. `datasets` lists the datasets the skill is written for, from any of the connectors; a skill without
 datasets is general (e.g. any input file). Sections:
-  ## Steps   numbered steps; `kit new --skill` turns them into the script's cells
+  ## Steps   numbered steps: guidance for the agent, never a form to fill in. Lines under a step (sub-points, wrapped
+             text, code) are its notes, not steps
   ## Checks  bullet points: what to verify before answering
   ## Output  what the answer should look like
-`kit init` renders each skill for the host (a Cline workflow, a Claude Code SKILL.md: kit/hosts.py).
+`kit start` names the skill that fits; `kit describe <skill>` prints it. `kit init` renders each for hosts that load skills.
 """
 from __future__ import annotations
 
@@ -30,6 +31,32 @@ class Skill:
     output: str = ""
 
 
+LIST_ITEM = re.compile(r"^(\s*)(\d+[.)]|[-*+])\s+(.*)$")
+
+
+def parse_steps(section: str) -> list[str]:
+    """The main steps only: the numbered lines at the outermost level (the bullets there when none is numbered). Every
+    other line belongs to the step above it and is kept as its notes, so a step with ten sub-points stays one step."""
+    fenced, items, lines = False, {}, section.expandtabs(4).splitlines()
+    for n, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and (m := LIST_ITEM.match(line)):
+            items[n] = (len(m.group(1)), m.group(2)[0].isdigit(), m.group(3).strip())
+    outer = min((indent for indent, _, _ in items.values()), default=0)
+    numbered = any(number for indent, number, _ in items.values() if indent == outer)
+    steps, before = [], []                    # before: an introduction or a heading, kept with the step that follows it
+    for n, line in enumerate(lines):
+        indent, number, text = items.get(n, (None, None, ""))
+        if indent == outer and number == numbered:
+            steps.append([text, *before])
+            before = []
+        elif line.strip():
+            heading = line.startswith("#") and not fenced
+            (steps[-1] if steps and not heading else before).append(line.rstrip())
+    return ["\n".join(step) for step in steps]
+
+
 def parse_skill(text: str) -> Skill:
     meta, body = parse_front_matter(text)
     sections = {h.strip().lower(): c for h, c in re.findall(r"^##\s+(.+?)\s*\n(.*?)(?=^##\s|\Z)", body, re.M | re.S)}
@@ -40,7 +67,7 @@ def parse_skill(text: str) -> Skill:
                  toolkits=[t.strip() for t in meta.get("toolkits", "").split(",") if t.strip()],
                  datasets=[d.strip() for d in meta.get("datasets", "").split(",") if d.strip()],
                  references=[r.strip() for r in meta.get("references", "").split(",") if r.strip()],
-                 steps=items(sections.get("steps", "")),
+                 steps=parse_steps(sections.get("steps", "")),
                  checks=items(sections.get("checks", "")), output=sections.get("output", "").strip())
 
 
@@ -62,8 +89,10 @@ def render_skill_list() -> str:
 
 
 def render_skill(skill: Skill) -> str:
-    """The active skill, appended to the executor's system prompt."""
+    """One skill as the agent reads it: a method to follow where it fits, not a form."""
     steps = "\n".join(f"{i}. {s}" for i, s in enumerate(skill.steps, 1))
     checks = "\n".join(f"- {c}" for c in skill.checks)
-    return (f"## SKILL: {skill.name}\nFollow these steps (they are also the plan):\n{steps}\n"
-            f"Checks the reviewer will apply:\n{checks}\nOutput: {skill.output}")
+    return (f"## Skill {skill.name}: {skill.description}\nGuidance: use the steps that fit, in as few queries as the "
+            f"question needs. In a script, read \"sql_query\" as run_sql, "
+            f"\"run_python\" as pandas code and \"save_as X\" as the variable X.\n{steps}\n"
+            f"Checks:\n{checks}\nOutput: {skill.output}")

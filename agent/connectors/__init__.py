@@ -23,7 +23,7 @@ import importlib
 import importlib.util
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import config
@@ -56,6 +56,9 @@ def _required(spec: str) -> list[list[str]]:
     return [g for g in groups if g and g[0]]
 
 
+SHORT_BODY = 1_500           # characters: a file this small is printed whole by `kit start`
+
+
 @dataclass
 class Dataset:
     name: str
@@ -77,6 +80,17 @@ class Dataset:
                 return levels[: [c.lower() for c in levels].index(column.lower()) + 1]
         return []
 
+    def short(self, about: str = "", sql: str = "") -> str:
+        """What every query on this dataset needs: the rules that keep a number right (grain, filters, measures). The other
+        sections are named, for `kit describe`. A short file, or one with other headings, comes whole."""
+        parts = re.split(r"(?m)^(?=### )", self.body.strip())
+        keep = [p for p in parts if re.match(r"### .*(grain|filter|measure)", p.split("\n")[0], re.I)]
+        rest = [p.split("\n")[0].lstrip("# ").strip() for p in parts if p not in keep and p.strip()]
+        if not keep or not rest or len(self.body) < SHORT_BODY:
+            return self.doc(about, sql)
+        more = f"More, only if you need it (`kit.py describe {self.name}`): {'; '.join(rest)}."
+        return replace(self, body="".join(keep).strip()).doc("", sql) + "\n" + more
+
     def doc(self, about: str = "", sql: str = "") -> str:
         """The dataset's whole documentation, as the agent reads it (`sql`: the source's dialect, agent/dialects.py)."""
         head = [f"## {self.name} (connector {self.connector})", self.description, *([sql] if sql else [])]
@@ -87,7 +101,7 @@ class Dataset:
         if self.defaults:
             head.append(f"Default filters: {self.defaults}.")
         if self.dimensions:
-            head.append("Names to look up (`kit.py lookup " + self.name + " <column> <words>`): "
+            head.append("Dimensions (top level first): "
                         + "; ".join(" > ".join(h) for h in self.dimensions)
                         + (f", in {self.dictionary}" if self.dictionary else "") + ".")
         return "\n".join([*head, self.body.strip()] + ([f"Notes for every dataset of this connector: {about}"]
@@ -230,10 +244,10 @@ def sample_inputs() -> dict[str, str]:
     return out
 
 
-def dataset_doc(name: str) -> str:
+def dataset_doc(name: str, short: bool = False) -> str:
     ds = datasets().get(name)
     if ds is None:
         return ""
     from .. import dialects
     conn = enabled()[ds.connector]
-    return ds.doc(conn.about, dialects.hint(conn))
+    return (ds.short if short else ds.doc)(conn.about, dialects.hint(conn))

@@ -2,26 +2,22 @@
 
 Where every command costs the analyst a click and the agent's context is small, `brief` (everything the kit knows)
 is too much: every skill and every dataset in full, most of it about other analyses. `start` opens a session
-(kit/session.py) and prints the request's slice of each layer, in the order the layers stand:
+(kit/session.py) and prints what the next query needs, nothing else:
 
-1. Meaning in the data (the data semantic layer): the datasets this request uses, from the skill or the names;
-   each request word and the data name it became, one line each; the order for settling open names.
-2. Skill (the skill layer): the matching skill in full; the others one line each.
-3. Run (the execution layer): the next command, once the request is agreed.
+1. Data: the rules of the datasets this request uses (grain, filters, measures), the dates loaded, each request word and
+   the data name it became, and the words still open.
+2. Next: ask, answer with one query, or write a script. The skill that fits is named, not printed.
 
-Then the session card with the options for the next step. Run again with the same request and `--lookup`,
-`--names` or `--profile`, it continues the session and prints only the meaning part; a plain `start` always opens a
-new session, and so does `--profile` alone once the session has read the profile (the usual first command carries
-it). `--profile` reads the dataset's shape from its small views (kit/profile.py); once read, every later
-`start` shows it without reading anything. The full documentation stays one command away
-(`describe <dataset>`), and nothing here reads data unless lookups or the profile are asked for.
+The profile (names and dates, from each dataset's small views) comes with it unless turned off: its queries are shown to
+the analyst first, once a day. The full documentation and a skill's steps stay one command away (`describe <name>`). Run
+again with the same request and `--lookup` or `--names`, it continues the session and prints only the names.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from agent import connectors
-from agent.skills import get_skill, list_skills
+from agent.skills import get_skill
 
 from . import brief as _brief, gate, lookup as _lookup, names, near, profile as _profile, session, settle, \
     status as _status
@@ -53,24 +49,29 @@ def _columns_named(request: str) -> list[str]:
 
 
 def _datasets(skill, results: list[dict], request: str = "") -> list[str]:
-    """The datasets this request uses: the skill's when it names them (the skill decides the data, as the layers
-    say), else those the request's names were found in; plus any dataset whose own columns the request names."""
+    """The datasets this request uses, among the skill's when it names some: the fewest that hold all the request's names
+    ("RWA" alone is in many), plus any dataset whose own columns the request names."""
     known = connectors.datasets()
     extra = _columns_named(request) if request else []
-    if skill and skill.datasets:
-        return list(dict.fromkeys([d for d in skill.datasets if d in known] + extra))
-    found = []
+    mine = [d for d in (skill.datasets if skill else []) if d in known]
+    holds: dict[str, set] = {}                               # dataset -> the request's words found in it
     for r in results:
         for h in r["hits"]:
             where = h["where"].split(".")[0]                 # "<dataset>.<column>": a cached dictionary
-            if where in known and where not in found:
-                found.append(where)
-    return list(dict.fromkeys([d for d in found if d in known] + extra))
+            if where in (mine or known):
+                holds.setdefault(where, set()).add(r["term"])
+    found, left = [], set().union(*holds.values())
+    while left:
+        most = max(len(w & left) for w in holds.values())
+        best = [d for d, w in holds.items() if len(w & left) == most]        # equally good ones are all shown
+        found += best
+        left -= set().union(*(holds[d] for d in best))
+    return list(dict.fromkeys((found or mine) + extra))
 
 
 def _block(r: dict, state: Path) -> None:
-    """A word that names a node holding several members (a business line of two products) is a question, not an
-    answer: the whole block, or some of its members. Read from the cached dictionary; marks the result ASK."""
+    """A word that is exactly the name of a node holding several members (a business line of two products) means all of
+    them. Not a question to ask first: the message the analyst says yes to states it, so they can narrow it there."""
     if r["verdict"] != "USE" or not r["hits"] or "." not in r["hits"][0]["where"]:
         return
     dataset, column = r["hits"][0]["where"].split(".", 1)
@@ -85,7 +86,6 @@ def _block(r: dict, state: Path) -> None:
     child = full[len(levels)]
     members = sorted(set(frame.loc[frame[column] == r["hits"][0]["name"], child]))
     if len(members) > 1:
-        r["verdict"] = "ASK"
         r["block"] = {"column": column, "value": r["hits"][0]["name"], "child": child, "members": members}
 
 
@@ -114,8 +114,8 @@ def _names(results: list[dict], used: list[str], state: Path | None = None) -> l
         if r.get("block"):
             b = r["block"]
             shown = ", ".join(b["members"][:8]) + (f" (+{len(b['members']) - 8} more)" if len(b["members"]) > 8 else "")
-            lines.append(f"- {r['term']} → ? BLOCK: {b['column']} = '{b['value']}' holds {len(b['members'])} "
-                         f"{b['child']} values ({shown}): the whole block, or some of them?")
+            lines.append(f"- {r['term']} → {b['column']} = {b['value']} (exact: all {len(b['members'])} "
+                         f"{b['child']} values, {shown})")
         elif r["verdict"] == "USE":
             h = hits[0]
             where = h["where"] if h["how"] != "glossary" else h["where"].replace("glossary ", "")
@@ -145,7 +145,7 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
             for d in hit:
                 words[d] = words.get(d, 0) + 1 / len(hit)
         named = sorted(words, key=lambda d: -words[d])
-        for name in list(dict.fromkeys(used + named))[:3]:
+        for name in (used or named)[:DATASETS_SHOWN]:
             try:
                 _profile.read(name, state)
             except (ValueError, OSError):
@@ -160,12 +160,14 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
         if r["verdict"] == "NOT FOUND":
             r["near"] = near.nearest(r["term"], workspace)
             r["nearest"] = [h["name"] for h in r["near"]] or r["nearest"]
-        log(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
+        b = r.get("block")
+        log(r["term"], r["verdict"], [f"{b['column']} = {b['value']}, all {len(b['members'])} {b['child']} values"] if b
+            else [h["name"] for h in r["hits"]] or r["nearest"],
             r["hits"][0]["how"] if r["hits"] else "")
-    out = ["## 1. Meaning in the data (documentation, glossaries and lookups)", ""]
+    out = ["## Data", ""]
     if docs:
         for name in used[:DATASETS_SHOWN]:
-            out += [connectors.dataset_doc(name), ""]
+            out += [connectors.dataset_doc(name, short=True), ""]
         rest = [d for d in sorted(connectors.datasets()) if d not in used[:DATASETS_SHOWN]]
         if rest:
             known = connectors.datasets()
@@ -205,28 +207,18 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
     return out, open_words
 
 
-def skill_part(skill, request: str) -> list[str]:
-    """Section 2: the matching skill in full (its steps become the script's cells), the others one line each."""
-    out = ["## 2. Skill"]
+def next_part(skill, command: str, open_words: list[str]) -> list[str]:
+    """What to do with it: the short path first. A skill is guidance the agent may read, never a form to fill in."""
+    out = ["## Next", "",
+           "1. " + ("Names are open: ask first. " if open_words else "") + "Ask, in one message, only what the request leaves "
+           "open (a name, the date or period, the measure). Nothing open: ask nothing and go on.",
+           f"2. One query answers it: `{command} query \"SELECT ...\" --answer \"<title, with the unit>\""
+           + ("" if not open_words else f" --name \"{open_words[0]} = <the analyst's choice>\"") + "`. The kit writes the answer.",
+           "3. Only for a question in two parts (which line, then which products drove it), several sources or an input "
+           f"file: `{command} new \"<short title>\"` writes a script."]
     if skill:
-        out += ["", f"Suggested skill {skill.name}: {skill.description}", "", "Use it only if it fits the question; "
-                "if it does not, leave `--skill` out of `new` and write your own steps.", "", "Steps:",
-                *[f"{i}. {s}" for i, s in enumerate(skill.steps, 1)], "", "Checks:", *[f"- {c}" for c in skill.checks],
-                "", f"Output: {skill.output}"]
-    others = [s for s in list_skills() if not skill or s.name != skill.name]
-    if others:
-        out += ["", "Other skills: " + "; ".join(f"{s.name} ({s.description.split(' - ')[0][:70]})" for s in others)]
-    if not skill:
-        out.append("No skill matches the request's words: pick one with the analyst, or work without one.")
+        out.append(f"A skill may help with the method: {skill.name}, {skill.description} (`{command} describe {skill.name}`)")
     return out
-
-
-def run_part(request: str, skill, command: str) -> list[str]:
-    """Section 3: what comes once the analyst agrees the request."""
-    flag = f" --skill {skill.name}" if skill else ""
-    return ["## 3. Run", "", "When the analyst has agreed the request (measure, dates, slice, every name settled): "
-            f"`{command} new \"<short title>\"{flag} --request \"{request}\"`" + (" (without `--skill` if the "
-            "suggested skill does not fit)" if skill else "") + ". It prints the script and the rules for writing it."]
 
 
 def start(request: str, extra_names: list[str], lookups: list[str], skill_name: str | None, runs: Path, state: Path,
@@ -246,8 +238,8 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
                                    docs=False, profile=profile)
         _unread(state)
         return "\n".join([f"KIT START (session {current['id']} continues: same request; the documentation is "
-                          "in its first output)", "", *part,
-                          session.card(state, _options(open_words))])
+                          "in its first output)", "", *part, "", *([] if gate.asked else next_part(skill, command, open_words)),
+                          session.card(state, [])])
     status = _status.report(runs, state, command)
     ready = any(line.startswith("SETUP: READY") for line in status.splitlines())
     fits = _brief.matching_skills(request)
@@ -257,8 +249,7 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
         raise ValueError(f"Unknown skill: {chosen}.")
     new, previous = session.open_(state, request, skill.name if skill else None, ready)
     session.set_(state, profiled=profile and ready)
-    out = [f"KIT START: session {new['id']} for this request. Everything this request needs is below: do not open "
-           f"or search files, and do not run status, skills or describe first. A vague name: `{command} find \"<word>\"`."]
+    out = [f"KIT START: session {new['id']} for this request. Everything the next step needs is below: open and search no files."]
     if previous:
         out += ["", f"(Session {previous['id']} for \"{previous['request']}\" is closed. If this conversation "
                 "already worked on that analysis, tell the analyst: \"" + session.NEW_ANALYSIS + "\" and stop.)"]
@@ -269,20 +260,11 @@ def start(request: str, extra_names: list[str], lookups: list[str], skill_name: 
     part, open_words = meaning(request, extra_names, lookups, skill, workspace, state, command, table, log,
                                profile=profile)
     _unread(state)
-    out += ["", *part, "", *skill_part(skill, request), "", *run_part(request, skill, command)]
-    return "\n".join(out + [session.card(state, _options(open_words))])
+    out += ["", *part, "", *([] if gate.asked else next_part(skill, command, open_words))]
+    return "\n".join(out + [session.card(state, [])])
 
 
 def _unread(state: Path) -> None:
     """A profile that still waits for a yes was not read: the same command after it continues this session."""
     if gate.asked:
         session.set_(state, profiled="waits")
-
-
-def _options(open_words: list[str]) -> list[str]:
-    if gate.asked:                       # a query waits for a yes: its message comes first, and alone
-        return []
-    if open_words:
-        return ["Answer the open questions about the names (one message)",
-                "Change the request"]
-    return ["Agree the request as stated and write the script", "Change the request"]

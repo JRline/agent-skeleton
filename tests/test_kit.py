@@ -116,12 +116,11 @@ class CheckScript(ScriptTestCase):
 class Layout(ScriptTestCase):
     """kit check holds the script to the layout kit new wrote, so an agent cannot skip it."""
 
-    def problems(self, text, steps=None):
-        return runner.check_layout(text, steps)
+    def problems(self, text):
+        return runner.check_layout(text)
 
     def test_the_written_layout_passes(self):
         self.assertEqual(self.problems(GOOD), [])
-        self.assertEqual(self.problems(GOOD, 2), [])
 
     def test_a_script_with_no_cells_is_refused(self):
         flat = "\n".join(line for line in GOOD.splitlines() if not line.startswith("# %%"))
@@ -145,9 +144,6 @@ class Layout(ScriptTestCase):
             with self.subTest(words):
                 self.assertTrue(any(words in p for p in self.problems(text)), self.problems(text))
 
-    def test_one_cell_per_skill_step(self):
-        self.assertIn("the skill has 3 steps and the script has 2 Step cells", " ".join(self.problems(GOOD, 3)))
-
     def test_kit_check_refuses_a_broken_layout(self):
         path = self.script(GOOD.replace("# %% Step 2: change by division", "# %% Compare"))
         out = api.check(str(path))
@@ -170,7 +166,7 @@ class CheckBeforeRun(ScriptTestCase):
         self.assertEqual((read["op"], read["text"]), ("read_input", "division_map.csv"))
         self.assertIn("CHECK PASSED", out["report"])
         message = out["report"].split(api.RULE)[1]                                 # all the analyst needs, in the chat
-        self.assertIn("**[Workflow 3/5 · Script: approve the queries]**", message)
+        self.assertIn("**[Workflow 2/3 · Query]** RWA by division, FY2025Q3 end vs latest (synthetic data). Nothing", message)
         self.assertIn("1. Step 1: RWA by division on both dates, on `sample_lake`:\n```sql\n" + TWO_DATES.strip() + "\n```", message)
         self.assertIn("It reads the input file division_map.csv.", message)
         self.assertIn("**To approve:** reply `yes`", message)
@@ -233,8 +229,8 @@ class RunScript(ScriptTestCase):
         self.assertEqual((query["cell"], query["source"], query["ok"]), (2, "sample_lake", True))
         self.assertTrue((path.parent / query["path"]).is_file())
         self.assertIn("RWA rose most in", record["answer"]["text"])
-        self.assertIn("**[Workflow 4/5 · Answer]**", out["report"])
-        self.assertIn("/answer.html`. Open it in your editor's browser", out["report"])   # the chat points there
+        self.assertIn("**[Workflow 3/3 · Answer]**", out["report"])
+        self.assertIn("/answer.html`. To open it: right-click it", out["report"])   # the chat points there
         self.assertIn("Open in Integrated Browser", out["report"])                         # inside VS Code, no server
         self.assertIn("| q1 | 2 | sample_lake | 8 | results/r001_q1.csv |", out["report"])  # CLI tables, not text
         self.assertIn("compare (4 x 3):\n\n| division | q3_end | latest | change |\n|---|---:|---:|---:|", out["report"])
@@ -391,17 +387,18 @@ class Answer(unittest.TestCase):
 
 
 class New(ScriptTestCase):
-    def test_scaffold_from_skill_passes_the_check(self):
-        out = api.new("RWA by division", skill="usage_comparison", request="RWA by division, Q3 end vs latest")
+    def test_the_script_starts_with_one_empty_step(self):
+        out = api.new("RWA by division", request="RWA by division, Q3 end vs latest")
         text = Path(out["script"]).read_text(encoding="utf-8")
-        self.assertIn("# %% Step 1:", text)
-        self.assertIn("Skill: usage_comparison", text)
+        self.assertEqual(text.count("# %% Step"), 1)
+        self.assertIn("Request: RWA by division, Q3 end vs latest", text)
         self.assertEqual(runner.check_script(text), [])
         self.assertTrue(Path(out["folder"]).is_relative_to(config.SANDBOX_DIR))
 
-    def test_unknown_skill(self):
-        with self.assertRaises(ValueError):
-            api.new("x", skill="no_such_skill")
+    def test_describe_prints_a_skill_as_guidance(self):
+        said = api.describe("usage_comparison")
+        self.assertIn("## Skill usage_comparison:", said)
+        self.assertIn("Guidance: use the steps that fit", said)
 
 
 class Standalone(ScriptTestCase):
@@ -476,8 +473,8 @@ class Hosts(TempDirs):
 
     def test_init_each_host(self):
         import tempfile
-        for host, expected in [("cline", [".clinerules/00-kit.md", "kit-rules/03-script.md", ".clineignore"]),
-                               ("claude", ["CLAUDE.md", "kit-rules/00-kit.md", "kit-rules/03-script.md",
+        for host, expected in [("cline", [".clinerules/00-kit.md", ".clineignore"]),
+                               ("claude", ["CLAUDE.md", "kit-rules/00-kit.md",
                                            ".claude/skills/usage_comparison/SKILL.md", ".claude/settings.json"])]:
             with self.subTest(host=host), tempfile.TemporaryDirectory() as folder:
                 hosts.init(host, folder)
@@ -491,17 +488,17 @@ class Hosts(TempDirs):
                 self.assertFalse(list(root.rglob("workflows")))       # no host-only start: some hosts have none
                 if host == "claude":
                     skill = (root / ".claude/skills/usage_comparison/SKILL.md").read_text(encoding="utf-8")
-                    self.assertIn("kit.py new", skill)
+                    self.assertIn("kit.py start", skill)
                     self.assertIn("## Steps", skill)
         settings = json.loads(json.dumps(hosts.CLAUDE_SETTINGS))
-        self.assertIn("Bash(python kit.py check:*)", settings["permissions"]["allow"])
+        self.assertIn("Bash(python kit.py query:*)", settings["permissions"]["allow"])
         self.assertNotIn("Bash(python kit.py run:*)", settings["permissions"]["allow"])    # reading data: asks
         self.assertIn("Bash(python3 -c:*)", settings["permissions"]["deny"])
         rules = settings["permissions"]
         for shell in ("Bash", "PowerShell"):                          # both shells, each way to call Python
             for py in ("python", "python3", "py"):
                 self.assertIn(f"{shell}({py} kit.py run:*)", rules["ask"])
-                for verb in ("lookup", "profile", "start", "brief", "check"):      # they show queries, never send one
+                for verb in ("lookup", "profile", "start", "brief", "check", "query"):   # they show queries, never send one
                     self.assertIn(f"{shell}({py} kit.py {verb}:*)", rules["allow"])
                 self.assertIn(f"{shell}({py} kit.py broker:*)", rules["deny"])
         self.assertIn("Edit(./runs/**)", rules["ask"])
@@ -513,18 +510,13 @@ class Hosts(TempDirs):
                                 "s", front_matter=True)
         self.assertTrue(text.startswith('---\nname: s\ndescription: "Does a thing. Asked."\n---'))
 
-    def test_rules_give_the_standard_procedure(self):
+    def test_a_workspace_loads_one_rule_file(self):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("cline", folder)
-            rules = Path(folder) / "kit-rules"           # Cline: full rules for reference, one card loaded each turn
-            for name in ("01-role.md", "02-setup.md", "03-script.md", "06-next-steps.md"):
-                self.assertTrue((rules / name).is_file(), name)
-            self.assertEqual(sorted(p.name for p in (Path(folder) / ".clinerules").glob("*.md")), ["00-kit.md"])
-            self.assertIn("kit.py status", (rules / "02-setup.md").read_text(encoding="utf-8"))
-            self.assertIn("Next steps:", (rules / "06-next-steps.md").read_text(encoding="utf-8"))
+            self.assertEqual(sorted(p.name for p in Path(folder).rglob("*.md")), ["00-kit.md", "AGENTS.md", "glossary.md"])
 
-    def test_agents_index_lists_every_rule_and_skill_by_path(self):
+    def test_agents_index_lists_the_card_and_every_skill_by_path(self):
         import re
         import tempfile
         for host in hosts.HOSTS:
@@ -533,16 +525,11 @@ class Hosts(TempDirs):
                 written = {str(Path(p).relative_to(root.resolve())) for p in hosts.init(host, root)}
                 index = (root / "AGENTS.md").read_text(encoding="utf-8")
                 listed = re.findall(r"`([^`]+\.md)`", index)
-                rules_dir = hosts.RULES
-                rules = sorted(p for p in written if p.startswith(rules_dir + "/0") and p != hosts.CARD[host])
                 self.assertIn(hosts.CARD[host], listed)
-                self.assertEqual(len(rules), len(list(hosts.RULES_DIR.glob("*.md"))))
-                for rel in rules + [p for p in written if "SKILL.md" in p]:
+                for rel in (p for p in written if "SKILL.md" in p):
                     self.assertIn(rel, listed)
                 for rel in listed:
                     self.assertTrue((root / rel).is_file(), rel)
-                refs = re.findall(r"\(`([^`]+/0\d-[a-z-]+\.md)`\)", (root / rules_dir / "03-script.md").read_text(encoding="utf-8"))
-                self.assertTrue(refs and all((root / r).is_file() for r in refs), refs)
                 if host == "claude":
                     imports = re.findall(r"^@(\S+)$", (root / "CLAUDE.md").read_text(encoding="utf-8"), re.MULTILINE)
                     self.assertEqual(imports, ["AGENTS.md", hosts.CARD[host]])   # the card, not every rule
@@ -553,10 +540,6 @@ class Hosts(TempDirs):
         table = text.split("## Documents to read", 1)[1].split("\n## ", 1)[0]
         for path in re.findall(r"`([\w./-]+/[\w./-]+)`", table):
             self.assertTrue((hosts.KIT_ROOT / path).exists(), path)
-        for name in re.findall(r"`(0\d-[a-z-]+\.md)`", table):
-            self.assertTrue((hosts.RULES_DIR / name).is_file(), name)
-        self.assertEqual(sorted(re.findall(r"`(0\d-[a-z-]+\.md)`", table)),
-                         sorted(p.name for p in hosts.RULES_DIR.glob("*.md")))
 
     def test_init_removes_stale_generated_files_only(self):
         import tempfile
@@ -570,10 +553,10 @@ class Hosts(TempDirs):
             self.assertTrue((root / ".clinerules/my-team.md").exists())
             manifest = root / hosts.MANIFEST
             manifest.write_text(json.dumps(json.loads(manifest.read_text(encoding="utf-8")) + ["kit-rules/gone.md"]), encoding="utf-8")
+            (root / "kit-rules").mkdir()
             (root / "kit-rules/gone.md").write_text("a removed skill", encoding="utf-8")
             hosts.init("cline", root)
             self.assertFalse((root / "kit-rules/gone.md").exists())
-            self.assertTrue((root / "kit-rules/03-script.md").exists())
 
     def test_init_refuses_kit_folder_and_unknown_host(self):
         with self.assertRaises(ValueError):
@@ -734,7 +717,7 @@ class Lookup(ScriptTestCase):
         ds = connectors.datasets()["usage_limits"]
         self.assertEqual(ds.hierarchy("product"), ["book_total", "division", "business_line", "product"])
         self.assertEqual(ds.hierarchy("nope"), [])
-        self.assertIn("Names to look up", api.describe("usage_limits"))
+        self.assertIn("Dimensions (top level first): book_total > division", api.describe("usage_limits"))
 
     def test_the_kit_writes_a_small_guarded_query(self):
         from kit import lookup
@@ -773,7 +756,7 @@ class Lookup(ScriptTestCase):
         said = api.lookup("usage_limits", "product", ["FX"])
         self.assertIn("### FX: USE", said)
         self.assertIn("| business_line | FX | Group Total > Global Markets | 2 | FX Forwards, FX Options | exact |", said)
-        self.assertIn("the whole block, filtering on business_line = 'FX'", said)
+        self.assertIn("holding 2 product values. Use all of it", said)
         self.assertIn("product IN (...)", said)
 
     def test_the_block_under_a_known_node(self):
@@ -834,12 +817,8 @@ class Brief(ScriptTestCase):
         said = api.brief("RWA of Zorbex and loans", extra_names=["loans"])
         self.assertIn("OPEN NAMES: loans, Zorbex.", said)
         order = said[said.index("OPEN NAMES"):]
-        self.assertLess(order.index("1. the data dictionary"), order.index("2. then ask the analyst"))
-        self.assertIn("Do not search, list or open files in this folder", order)
-        root = Path(__file__).parent.parent
-        self.assertIn("Never search, list or open the folder's files", (root / "content/rules/01-role.md").read_text(encoding="utf-8"))
-        self.assertIn("Never search, list or open files to find a name",
-                      " ".join((root / "content/card.md").read_text(encoding="utf-8").split()))
+        self.assertLess(order.index("kit.py lookup"), order.index("Then ask the analyst about all of them in one message"))
+        self.assertIn("Never search the files in this folder for a name", order)
 
     def test_every_lookup_in_the_same_command(self):
         said = api.brief("RWA of FX forwards and loans", lookups=["usage_limits.product=FX forwards,loans",
@@ -870,7 +849,7 @@ class Brief(ScriptTestCase):
             hosts.init("cline", folder)
             card = (Path(folder) / ".clinerules" / "00-kit.md").read_text(encoding="utf-8")
             self.assertIn("kit.py start", card)
-            self.assertLess(len(card) // 4, 4000)       # complete, yet loaded every turn: grow it with care
+            self.assertLess(len(card) // 4, 1500)       # complete, yet loaded every turn: keep it short
             self.assertIn("00-kit.md", (Path(folder) / "AGENTS.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as folder:
             hosts.init("claude", folder)
@@ -895,18 +874,21 @@ class Session(ScriptTestCase):
 
     def test_start_gives_the_requests_slice_of_each_layer(self):
         said = api.start(self.REQUEST)
-        parts = [said.index(h) for h in ("## 1. Meaning in the data", "## 2. Skill", "## 3. Run", "SESSION ")]
-        self.assertEqual(parts, sorted(parts))                         # semantic, skill, execution, then the card
-        self.assertIn("## usage_limits (connector sample_lake)", said)  # the skill's dataset, in full
+        parts = [said.index(h) for h in ("## Data", "Names in the request:", "## Next", "SESSION ")]
+        self.assertEqual(parts, sorted(parts))
+        self.assertIn("## usage_limits (connector sample_lake)", said)  # the skill's dataset: its filters and measures
+        self.assertIn("### Filters needed", said)
+        self.assertNotIn("### Hierarchies", said)                       # the rest is named, one command away
+        self.assertIn("More, only if you need it (`kit.py describe usage_limits`)", said)
         self.assertNotIn("## credit_exposures (connector", said)        # other datasets: one line only
         self.assertIn("Other datasets", said)
-        self.assertIn("Suggested skill usage_comparison:", said)
-        self.assertNotIn("Skill limit_status:", said)                   # other skills: one line each
+        self.assertIn("A skill may help with the method: usage_comparison", said)
+        self.assertNotIn("## Steps", said)
         self.assertIn("- Markets → division = Global Markets", said)
         self.assertIn("- RWA → RWA (exact, usage_limits.resource)", said)   # the cached dictionary, not a block
-        self.assertIn("[Workflow 2/5 · Agree the request]", said)
-        self.assertIn("1. Agree the request as stated and write the script", said)
-        self.assertLess(len(said) // 4, 3000)                          # about 2,400 tokens; brief was 6,000
+        self.assertIn("[Workflow 1/3 · Request]", said)
+        self.assertNotIn("NEXT (offer", said)                           # nothing to choose before the answer
+        self.assertLess(len(said) // 4, 2000)
         self.assertLess(len(said), len(api.brief(self.REQUEST)) // 2)
 
     def test_a_breakdown_the_request_names_brings_in_the_dataset_that_has_it(self):
@@ -933,8 +915,8 @@ class Session(ScriptTestCase):
         again = api.start(self.REQUEST)                                  # a new task asking the same question
         self.assertNotEqual(first.split("session ")[1][:4], again.split("session ")[1][:4])
         self.assertIn("## usage_limits (connector sample_lake)", again)   # the full output, not a continuation
-        self.assertIn("## 3. Run", again)
-        self.assertIn("[Workflow 2/5 · Agree the request]", again)       # never the last run's stage
+        self.assertIn("## Next", again)
+        self.assertIn("[Workflow 1/3 · Request]", again)       # never the last run's stage
 
     def test_size_follows_the_filters_and_counts_a_date_subquery_once(self):
         import tempfile
@@ -968,7 +950,7 @@ class Session(ScriptTestCase):
     def test_each_step_moves_the_card(self):
         api.start(self.REQUEST)
         out = api.new("RWA by business line")
-        self.assertIn("[Workflow 3/5 · Script]", api.card([]))
+        self.assertIn("[Workflow 2/3 · Query]", api.card([]))
         self.assertIn("script written, not checked yet", api.card([]))
         Path(out["script"]).write_text("broken(", encoding="utf-8")
         api.check(out["script"])
@@ -996,7 +978,7 @@ class Session(ScriptTestCase):
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertIn("Set up this folder for the analysis kit", out.stdout)
             self.assertIn("SESSION ", out.stdout)
-            for rel in ("kit.py", ".clinerules/00-kit.md", "kit-rules/01-role.md"):
+            for rel in ("kit.py", ".clinerules/00-kit.md"):
                 self.assertTrue((Path(folder) / rel).is_file(), rel)
 
 
@@ -1111,7 +1093,7 @@ class Yes(ScriptTestCase):
 
     def test_a_yes_works_once_and_lapses(self):
         code = re.findall(r"run --plan (\w+)", api.propose(BOOKS)["report"])[-1]
-        self.assertIn("| FX Forwards |", api.approved(code))
+        self.assertIn("| FX Forwards |", api.approved(code)["report"])
         with self.assertRaisesRegex(ValueError, "Nothing was sent"):
             api.approved(code)
         self.assertIn("QUERY RESULT", api.propose(BOOKS)["report"])               # today's result: nothing to send
@@ -1140,12 +1122,12 @@ class Yes(ScriptTestCase):
             self.assertIn("Nothing was sent", out["report"])
 
     def test_the_command_line_takes_a_query_or_a_script(self):
-        from kit import cli
-        self.assertEqual(cli._query(" select 1"), " select 1")
-        self.assertIsNone(cli._query("runs/x/analysis.py"))
+        from kit import commands
+        self.assertEqual(commands._sql(" select 1"), " select 1")
+        self.assertIsNone(commands._sql("runs/x/analysis.py"))
         path = config.SANDBOX_DIR / "q.sql"
         path.write_text(BOOKS, encoding="utf-8")
-        self.assertEqual(cli._query(str(path)), BOOKS)
+        self.assertEqual(commands._sql(str(path)), BOOKS)
 
 
 class RequiredFilters(ScriptTestCase):
@@ -1298,7 +1280,7 @@ class RunDeviations(ScriptTestCase):
         out = api.run(str(path), api.check(str(path))["code"])
         book = path.parent / "answer.xlsx"
         self.assertTrue(book.is_file())
-        self.assertIn("answer.xlsx`, one sheet each", out["report"])                     # the answer message says so
+        self.assertIn("For Excel: answer.xlsx in the same folder", out["report"])                     # the answer message says so
         wb = openpyxl.load_workbook(book)
         self.assertEqual(wb.sheetnames, ["About", "Change by division"])
         self.assertEqual(wb["About"]["A1"].value, "Answer")
@@ -1325,16 +1307,9 @@ class RunDeviations(ScriptTestCase):
         said = api.start("How are the markets books doing lately in Asia vs last quarter? flash is fine. Also look "
                          "at loans, the FX stuff and Zorbex")              # a skill names usage_limits
         self.assertIn("- loans → ? ASK: Term Loans (usage_limits.product); SME Loans (usage_limits.product)", said)
-        self.assertIn("- FX → ? BLOCK: business_line = 'FX' holds 2 product values", said)   # whole block or some?
+        self.assertIn("- FX → business_line = FX (exact: all 2 product values, FX Forwards, FX Options)", said)
         self.assertIn("no lookup is needed", said)                     # the cached dictionary answered
         self.assertNotIn("(desk_risk)", said.split("Names in the request:")[1].split("###")[0])   # this request's data
-
-    def test_follow_up_cells_come_after_the_skills_steps(self):
-        text = "# %% Setup\nfrom kit.script import run_sql\n" + "".join(
-            f"# %% Step {n}: s{n}\nx{n} = {n}\n" for n in range(1, 7)) + "# %% Answer\nanswer('done')\n"
-        self.assertFalse([p for p in runner.check_layout(text, 4) if "steps" in p])   # 6 cells for a 4-step skill
-        short = "# %% Setup\nfrom kit.script import run_sql\n# %% Step 1: s\nx = 1\n# %% Answer\nanswer('d')\n"
-        self.assertTrue([p for p in runner.check_layout(short, 4) if "steps" in p])   # fewer still refused
 
 
 class Gates(ScriptTestCase):
@@ -1401,6 +1376,89 @@ class Gates(ScriptTestCase):
         self.assertTrue(api.check(str(self.script(GOOD)))["ok"])                     # two dates by division: fine
 
 
+class OneQuery(ScriptTestCase):
+    """The short path: `query "SELECT ..." --answer "<title>"`, one yes, and the answer with its page."""
+    SQL = (f"SELECT business_line, SUM(amount) AS rwa FROM usage_limits WHERE {FILTERS} AND division = 'Global Markets' "
+           "AND as_of_date = '2026-03-26' GROUP BY business_line ORDER BY rwa DESC")
+    TITLE = "RWA of Global Markets by business line, 2026-03-26 (JPY m)"
+
+    def test_one_query_one_yes_and_the_answer(self):
+        api.start("RWA of Markets by business line at the latest date")
+        out = api.ask(self.SQL, self.TITLE)
+        self.assertTrue(out["ok"], out["report"])
+        message = out["report"].split(api.RULE)[1]
+        self.assertIn(self.SQL, message)
+        self.assertIn("- Markets → division = Global Markets", message)
+        self.assertIn("- **Selects:** ", message)                       # the filters, read from the SQL itself
+        self.assertIn("division = 'Global Markets'; as_of_date = '2026-03-26'", message)
+        self.assertRegex(message, r"\*\*Usual filters:\*\* .*partition_key = 'FY2025'")
+        self.assertIn(f"run --plan {out['code']}", out["report"])
+        done = api.approved(out["code"])                                # no script to name
+        self.assertEqual(done["status"], "answered", done["report"])
+        self.assertRegex(done["report"], r"\n- Rates: \d{2},\d{3}\n")   # the figures come from the kit, in the chat
+        self.assertNotIn("Cells:", done["report"])
+        folder = Path(done["record"]["folder"]) if "folder" in done["record"] else next(api.runs_dir().glob("*rwa_of_global*"))
+        for name in ("analysis.py", "answer.html", "answer.xlsx", "analysis_standalone.py"):
+            self.assertTrue((folder / name).is_file(), name)
+        with self.assertRaises(ValueError):
+            api.approved("000000")
+
+    def test_an_open_name_needs_the_analysts_choice(self):
+        api.start("RWA of loans by business line", extra_names=["loans"])
+        out = api.ask(self.SQL, "Loans")
+        self.assertFalse(out["ok"])
+        self.assertIn("'loans' (ASK", out["report"])
+        self.assertIn("--name", out["report"])
+        self.assertEqual(list(api.runs_dir().glob("*loans")), [])            # a refused query leaves no folder
+        with self.assertRaisesRegex(ValueError, "--name"):
+            api.ask(self.SQL, "Loans", ["loans"])
+        sql = self.SQL.replace("division = 'Global Markets'", "product = 'Term Loans'")
+        out = api.ask(sql, "Loans", ["loans = product = Term Loans"])
+        self.assertTrue(out["ok"], out["report"])
+        self.assertIn("- loans → product = Term Loans (the analyst's choice)", out["report"])
+
+    def test_a_name_the_kit_settled_is_never_called_the_analysts_choice(self):
+        api.start("RWA of Markets by business line", extra_names=["loans"])
+        for settled in ("Markets", "division = Global Markets"):
+            out = api.ask(self.SQL.replace("division = 'Global Markets'", "product = 'Term Loans'"), "Loans",
+                          [f"Markets = {settled}", "the lending book = Term Loans"])
+            self.assertTrue(out["ok"], out["report"])                        # "loans" offered Term Loans: settled with it
+            self.assertNotIn("- Markets → " + settled + " (the analyst's choice)", out["report"])
+            self.assertIn("- the lending book → Term Loans (the analyst's choice)", out["report"])
+
+    def test_a_bad_query_is_refused_before_it_is_shown(self):
+        api.start("RWA of Markets by business line")
+        for sql, word in ((self.SQL.replace("division = 'Global Markets'", "division LIKE '%Markets'"), "LIKE"),
+                          (self.SQL.replace("partition_key = 'FY2025' AND ", ""), "partition_key"),
+                          (self.SQL.replace("Global Markets", "Zorbex"), "Zorbex"), ("DROP TABLE usage_limits", "SELECT")):
+            with self.subTest(word):
+                out = api.ask(sql, "Bad")
+                self.assertFalse(out["ok"])
+                self.assertIn(word, out["report"])
+                self.assertIn("Nothing was sent", out["report"].replace("Nothing ran", "Nothing was sent"))
+
+    def test_the_last_thing_shown_is_what_a_yes_runs(self):
+        api.start("RWA of Markets by business line")
+        answer = api.ask(self.SQL, self.TITLE)
+        title = 'He said "RWA" {x} \\ '                                  # quotes, braces and a backslash stay text
+        other = api.ask(self.SQL.replace("2026-03-26", "2025-12-30"), title)
+        self.assertTrue(other["ok"], other["report"])
+        with self.assertRaises(ValueError):
+            api.approved(answer["code"])                                # the older message no longer counts
+        done = api.approved(other["code"])
+        self.assertEqual(done["status"], "answered")
+        self.assertIn('He said "RWA" (x)', done["report"])
+
+    def test_figures_read_as_an_analyst_writes_them(self):
+        import pandas as pd
+        self.assertEqual(runner._figures(pd.Series([33040, 4200])), ["33,040", "4,200"])
+        self.assertEqual(runner._figures(pd.Series([2024, 2025])), ["2024", "2025"])
+        self.assertEqual(runner._figures(pd.Series([4200])), ["4,200"])
+        self.assertEqual(runner._figures(pd.Series([12345], name="counterparty_id")), ["12345"])
+        self.assertEqual(runner._figures(pd.Series([0.03456, None])), ["0.03456", "(none)"])
+        self.assertEqual(runner._figures(pd.Series(["Rates"])), ["Rates"])
+
+
 class StepByStep(ScriptTestCase):
     """One step at a time: run the written steps, read the result, write the next; earlier steps replay from their
     saved results (nothing sent again), so the script stays whole for the final run and the shared copy."""
@@ -1415,6 +1473,26 @@ class StepByStep(ScriptTestCase):
         self.assertTrue(checked["ok"], checked["report"])
         return {**api.run(str(path), checked["code"]), "check": checked}
 
+    def test_a_long_skill_does_not_become_a_script_of_empty_cells(self):
+        """A skill with 6 steps and 132 sub-points gave 138 cells, which the check would not let the agent remove."""
+        from agent import skills
+        folder, keep = Path(self._tmp) / "skills", config.SKILLS_DIR
+        folder.mkdir()
+        head = "---\nname: {}\ndescription: d\n---\n## Steps\n"
+        (folder / "points.md").write_text(head.format("points") + "".join(
+            f"{i}. Main step {i}\n" + "".join(f"   - point {i}.{n}\n" for n in range(22)) for i in range(1, 7)), encoding="utf-8")
+        (folder / "long.md").write_text(head.format("long") + "".join(f"{i}. Do {i}\n" for i in range(1, 139)), encoding="utf-8")
+        config.SKILLS_DIR = folder
+        try:
+            self.assertEqual(len(skills.get_skill("points").steps), 6)
+            for name in ("points", "long"):
+                api.start(f"RWA with the {name} skill", skill=name)
+                text = Path(api.new(name)["script"]).read_text(encoding="utf-8")
+                self.assertEqual(text.count("# %% Step"), 1)
+            self.assertIn("point 6.21", api.describe("points"))
+        finally:
+            config.SKILLS_DIR = keep
+
     def test_run_one_step_then_the_next_without_sending_it_again(self):
         from kit import runner
         sent, real = [], runner.send
@@ -1423,7 +1501,7 @@ class StepByStep(ScriptTestCase):
             path = Path(api.new("Step by step")["script"])
             first = self.stage(path, step2=False, answer=False)
             self.assertEqual(first["status"], "ran", first["report"])
-            self.assertIn("Step 2 waits for their result", first["check"]["report"])
+            self.assertIn("Step 2 has no code yet", first["check"]["report"])
             self.assertIn("STEP BY STEP", first["report"])
             self.assertIn("write Step 2: change by division", first["report"])
             self.assertEqual(len(sent), 1)
@@ -1643,7 +1721,7 @@ class Approval(ScriptTestCase):
             code = self.code()
             with self.assertRaises(ValueError):
                 api.approved("aaaaaa")
-            answer, queries = self.sent(lambda: api.approved(code))
+            answer, queries = self.sent(lambda: api.approved(code)["report"])
             self.assertTrue(queries, answer)
             self.assertNotIn("YES NEEDED", answer)
             with self.assertRaises(ValueError):
@@ -1793,7 +1871,7 @@ class Status(ScriptTestCase):
         self.assertIn("| sample_lake | sqlite | NEEDS THE ANALYST |", text)
         self.assertIn("1. Sign in to sample_lake: done by you in your own terminal", text)
         steps = text.split("IF THE ANALYST PICKS SIGN-IN", 1)[1]                  # the outside-the-chat steps
-        self.assertIn("**[Workflow 1/5 · Setup] · Needs you, outside this chat**", steps)
+        self.assertIn("**[Workflow 1/3 · Request] · Needs you, outside this chat**", steps)
         with mock.patch.object(api, "COMMAND", "python kit.py"):     # as in a workspace
             steps = api.status().split("IF THE ANALYST PICKS SIGN-IN", 1)[1]
         kit_py = api.runs_dir().parent / "kit.py"         # the full path: works from any folder, on any drive

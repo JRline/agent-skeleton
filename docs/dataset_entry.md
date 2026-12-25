@@ -76,6 +76,11 @@ where one value is right for most questions. Only a comparison with a value coun
 not `<>` or NOT, not one branch of an OR. If a `dictionary` or `dates` view must be filtered too (it is partitioned, for
 example), give that view's own file `required_filters` and `default_filters`: the kit reads it without `--where`.
 
+**What `kit start` prints.** Only the `###` sections whose heading contains "grain", "filter" or "measure", with the front matter
+(filters, defaults, dimensions). It names the other sections, and the agent opens them with `kit describe <dataset>` when it
+needs them. So put every rule that keeps a number right under one of those headings. A file under 1,500 characters, or one
+with none of these headings, is printed whole.
+
 ## Rules
 
 1. **Write only what is true for the real dataset.** Mark anything unconfirmed as `TO CONFIRM`; never guess.

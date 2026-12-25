@@ -79,15 +79,16 @@ datasets: usage_limits, fx_rates    # optional: the datasets it is written for (
 when_to_use: When the agent should use it (and when not).
 ---
 ## Steps
-1. Numbered steps in terms of cells: a run_sql cell, a pandas cell, the answer() call.
+1. Numbered steps of the method: what to query, what to compute, what to show.
 ## Checks
 - What to verify before answering.
 ## Output
 What the answer looks like.
 ```
-`kit new --skill <name>` turns the steps into the script's cells. `kit start` prints the skill that matches the
-request, for every host; `kit init` also renders it as a Claude Code skill (`.claude/skills/<name>/SKILL.md`). The bundled skills were written for the older tool names (`sql_query`,
-`run_python`, `save_as`); the working rules map those to cells until they are converted (docs/agent_kit.md §11).
+A skill is guidance: the agent reads it with `kit describe <name>` when it helps, and its steps never become cells of a script.
+Only the outermost numbered lines count as steps; sub-points, wrapped text and code stay with their step. Three to eight steps are
+enough. `kit start` names the skill that matches the request, for every host; `kit init` also renders it as a Claude Code skill (`.claude/skills/<name>/SKILL.md`). The bundled skills were written for the older tool names (`sql_query`,
+`run_python`, `save_as`); `kit describe` says how to read them until they are converted (docs/agent_kit.md §11).
 
 **General or tied to datasets.** A skill that knows datasets' fields and rules (filters, versions, hierarchies)
 lists them in `datasets:` and is only for questions about them; they may come from different connectors. A general

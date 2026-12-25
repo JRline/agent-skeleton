@@ -2,7 +2,7 @@
 
 What changed, why, and what it means for whoever works on the kit next (a person or a coding agent). Newest first.
 
-**Keep it up to date.** Every change to the kit (`kit/`, `agent/`, `content/rules/`, `extensions/`, the docs) adds a
+**Keep it up to date.** Every change to the kit (`kit/`, `agent/`, `content/`, `extensions/`, the docs) adds a
 line under **Unreleased** in the same commit: what changed (with the module or file), why, and, in **What this
 changes for you**, anything another agent or the kit's administrator must do or know (re-run `kit init`, a renamed
 file, a new refusal). When you commit, give the section the date and the commit's title; add the commit hash in the
@@ -10,6 +10,33 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The command line is trimmed to three steps: request, query, answer** (the owner's decision: the agent spent its time looking
+  things up in skills and specifications). In simulated Cline chats a simple question now takes 4 commands and 2 yeses. A vague
+  book name took 6 and 8 commands instead of 8 commands and an edit.
+  - **One query answers a simple question.** `kit query "SELECT ..." --answer "<title>"` checks it, writes the script around it and
+    prints the message for the yes; `kit run --plan <code>` sends it and prints the figures in the answer message. `--name "<word> =
+    <data name>"` adds what the analyst chose for an open name (`kit/api.py` `ask`, `kit/runner.py`). The answer page, Excel file, record
+    and shared copy are as before. The message also reads the query's filters back in plain lines (`kit/query.py` `conditions`).
+  - **Three main commands: `start`, `query`, `run`.** `query` also takes a script or, with `--why`, a query to look around;
+    `check` still works. `run --plan <code>` needs no script path. `start` reads the names and dates by default (`--no-profile`).
+  - **`start` prints what the query needs**, not the whole specification: the sections on grain, filters and measures, for the
+    fewest datasets that hold the request's names. `describe <dataset or skill>` prints the rest (`kit/start.py`,
+    `agent/connectors/__init__.py`).
+  - **A skill is guidance, no longer the script's form.** `kit new` lost `--skill` and writes one empty step, and the check no longer
+    compares a script with a skill. A skill with many sub-points had given a script of 138 cells that the check would not let
+    the agent shorten. Only the outermost numbered lines of `## Steps` count as steps (`agent/skills.py`).
+  - **A word that is exactly the name of a block** (a division, a business line) means the whole block, and the message says so. It
+    was a question to the analyst before, each time.
+  - **One short rule.** `content/card.md` is about 1,250 tokens (it was 3,900). The six background files in `content/rules/` are
+    removed; the script's rules come with `kit new`.
+  - **Ready for an MCP server later.** What an agent calls is in the new `kit/commands.py` (plain values in, `{"ok", "text"}` out);
+    `kit/cli.py` only parses and prints. No server is built (docs/agent_kit.md §6).
+  - **The cost:** a one-query answer has no separate "agree the request" message. The analyst confirms names, dates and filters in
+    the same message as the SQL.
+  **What this changes for you:** run `kit init` again in each workspace (it removes the old `kit-rules/0*.md` files) and start new
+  conversations. In a dataset file, put every rule that keeps a number right under a heading with "grain", "filter" or "measure".
+  Scripts already written still run. Entries below that mention five stages, `--skill` or `content/rules/` describe the version before.
+  Not tried yet in a live Cline, on a real Windows PC or in production.
 - **One path for every query: shown in the chat, checked, your "yes", then sent** (the owner's decision). Before, the
   script had a plan page and a typed `run <code>`, while the kit's own lookups, profiles and exploring were sent with no
   approval of their SQL. Now each query, whoever wrote it, is checked, its exact SQL is shown in the chat, and the

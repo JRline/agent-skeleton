@@ -3,7 +3,7 @@
 `find` settles a name the analyst is sure of. For "the hedge fund book, or something like it", this module looks more
 loosely (another ending, a slip, one shared word) through the dictionaries saved by today's profile, the results of
 queries the analyst approved, and the glossaries; when nothing is close it lists what each level holds. It sends no query.
-To look further, the agent writes one itself: `kit check "SELECT ..."` (kit/query.py). Finding settles nothing: the
+To look further, the agent writes one itself: `kit query "SELECT ..."` (kit/query.py). Finding settles nothing: the
 analyst chooses.
 """
 from __future__ import annotations

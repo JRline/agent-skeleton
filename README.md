@@ -118,9 +118,8 @@ What to know:
 | File | What it is for |
 |---|---|
 | `kit.py` | The launcher the agent calls. It stores the kit's folder and the environment's Python: don't edit it, run `kit init` again instead |
-| `.clinerules/00-kit.md` | The working rule: the whole procedure, every step and limit, in one file. Cline loads it on every turn and needs no other file |
-| `kit-rules/` | Longer background on each stage, for people and rare cases. No step depends on it |
-| `AGENTS.md` | The index of the card, rules and commands |
+| `.clinerules/00-kit.md` | The working rule: the whole procedure in one short file. Cline loads it on every turn and needs no other file |
+| `AGENTS.md` | Points to the rule and lists the main commands |
 | `glossary.md` | Your own words for things in the data. The agent adds a line only after you confirm a meaning; `kit init` never overwrites it |
 | `.clineignore` | Hides query results and the broker's key from the agent |
 | `runs/`, `.kit/` | One folder per analysis, and the kit's state (each with its own `.gitignore`) |
@@ -130,12 +129,12 @@ What to know:
 1. **Open the workspace folder itself** (File > Open Folder), not a parent folder and not the kit's own folder. Cline
    loads rules only from the folder that is open: opened one level up, it works without the kit's rule.
 2. In Cline's rules popover (under the chat box), check that `00-kit.md` is listed and switched on. Then ask a question:
-   the first command must be `kit.py start ... --profile` and each reply must start with `[Workflow N/5 · ...]`. If
+   the first command must be `kit.py start "<your question>"` and each reply must start with `[Workflow N/3 · ...]`. If
    not, the rule is not loaded: check the open folder first.
 3. **Approvals.** Keep "Edit files" set to ask (each script edit is shown as a diff) and "Execute all commands" off
    (`kit.py run`, the only command that sends queries, must always ask), and YOLO mode off. "Execute safe commands" may
    be on: every other `kit.py` command sends no query. If your Cline asks for every action, nothing
-   changes: the procedure needs about five approvals per analysis, two of them a "yes" in the chat.
+   changes: a simple question needs four commands, and two of your replies are a "yes".
 4. **Terminal.** If Cline says it cannot read the terminal's output ("shell integration unavailable"), update VS Code
    and set the default terminal profile to PowerShell, bash or zsh.
 
@@ -165,17 +164,17 @@ python "C:\Users\<you>\analysis\kit.py" broker
 ## 5. Run an analysis
 
 **One question per Cline task.** Start a new task (not `/newtask`, which copies the old conversation) and ask in
-plain words. The first line of each reply says where you are: `**[Workflow N/5 · stage]**`, or
+plain words. The first line of each reply says where you are: `**[Workflow N/3 · stage]**`, or
 `**[Ad hoc · outside the workflow]**` for anything that is not an analysis (nothing in an ad hoc reply is checked or
 recorded by the kit).
 
 | Step | What you say or do | What the agent does | What you check before you go on |
 |---|---|---|---|
-| 1 Setup | Start a chat: "Check the setup" (or ask your question straight away) | Runs `kit.py status` and tells you which data sources are ready, then offers numbered next steps | Every source you need says READY. If not, follow the steps it gives (step 4 above) |
-| 2 Agree the request | Ask in your own words in a **new** chat, e.g. "How has RWA moved since the quarter end?" | Runs `kit.py start ... --profile`: what your words mean in the data (checked against the cached data dictionaries), the skill that fits, and the dates loaded. The first time each day it shows you the small queries that read names and dates and waits for your `yes`. Asks you, with numbered choices, about any open name, a relative date ("lately", "last quarter") or a missing measure, period or slice, then sends the whole request back as bullets | Each name and date in the bullets. Reply "agree", or say what to change. It must not guess a period or slice |
-| 3 Script | Approve each edit (shown as a diff) | Writes `runs/<folder>/analysis.py`, one cell per step, and runs `kit.py check` until the checks pass. Then sends you every query's SQL in the chat, with the names it settled and anything to look at | The dates or period, the fiscal year, the slice and the business filters in the SQL. Reply `yes` to approve, or say what to change |
-| 4 Run and answer | Reply `yes`; approve the `kit.py run` command when your tool asks | Runs the checked script, writes **the answer** to `runs/<folder>/answer.html` and sends you its text with a link to the page. The page has the answer, any charts (ask the agent for one: it writes `page.json` and redraws the page without re-running), the result tables (each with a Copy button that pastes into Excel), each step as it ran with its queries folded under it, and a table of where each number comes from (the script variable). `answer.xlsx` beside it holds the same tables for Excel | The numbers come only from the answer and its tables. `answer.html` shows which script variable each number is |
-| 5 Next steps | Reply with a number, or ask a follow-up | Offers 2 to 5 numbered options: a drill-down, other dates, another breakdown, how a number was made, a new analysis | A follow-up goes back to step 2 on the same script |
+| 1 Request | Ask in your own words in a **new** chat, e.g. "How much RWA did Global Markets have by business line on the latest date?" | Runs `kit.py start`: the filters, dates and names your question needs. The first time each day it shows you the small queries that read names and dates, and waits for your `yes`. It asks you, in one message with numbered choices, only about what is open: a name with several matches, a vague date ("lately") | Pick the names and dates. It must not guess them |
+| 2 Query | Reply `yes`, or say what to change | Sends one message with the exact SQL, what each of your words became, and the filters in plain lines. It runs nothing before your `yes`. For a question in two parts, several sources or a file of yours it writes a script first (`kit.py new`; you approve the edit) and shows all its queries the same way | The dates, the slice and the business filters under "Selects" |
+| 3 Answer | Approve the `kit.py run` command when your tool asks. Then pick a next step or ask a follow-up | Sends the figures, written by the kit, with a link to **the answer page** `runs/<folder>/answer.html`: the tables (each with a Copy button that pastes into Excel), any charts, each step with its queries, and where each number comes from. `answer.xlsx` beside it holds the same tables | The page shows the query behind each figure |
+
+When nothing is open, a simple question takes two `yes` replies, and one when the names and dates were already read today.
 
 - A follow-up on the same analysis (other dates, another breakdown) stays in the same task; a different question
   goes to a new task.
@@ -205,7 +204,7 @@ driver. It asks for your user ID and password itself (the password hidden) and s
 
 | After... | Do this, from the kit's folder with the environment active |
 |---|---|
-| A kit update (new version, skills or datasets) | Restart the broker if it is running (Ctrl+C, then the same command), and run `python -B -m kit init --host cline <workspace>` for **each** workspace: it rewrites the card, rules and `kit.py`, removes files it no longer uses, and keeps `runs/`, `glossary.md` and rule files of your own |
+| A kit update (new version, skills or datasets) | Restart the broker if it is running (Ctrl+C, then the same command), and run `python -B -m kit init --host cline <workspace>` for **each** workspace: it rewrites the rule and `kit.py`, removes files it no longer uses, and keeps `runs/`, `glossary.md` and rule files of your own |
 | Moving or renaming the kit's folder | `kit init` for each workspace, and `kit install --host cline` again if you use the global rule |
 | Rebuilding or moving the Python environment | The same as moving the kit: `kit init` for each workspace, and `kit install` again |
 | A new workspace | Nothing with the global rule: ask your first question there. Otherwise `kit init` |
@@ -223,7 +222,7 @@ Check what changed for you in [CHANGELOG.md](CHANGELOG.md): each entry says what
 | `Broker ready for` names another folder | You ran another workspace's `kit.py`: stop it and use the full path that `kit.py status` prints |
 | A source shows NEEDS THE KIT'S ADMINISTRATOR | The status line says what is missing (a connector, the pyodbc package, local data): for the kit's administrator |
 | The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly) | Reject it with the reason "only through kit.py", and run `kit init` on the workspace if its rules are old |
-| "has not passed `kit.py check`" or "needs `--plan <code>`" | Normal: the agent checks again and sends you the queries; reply `yes` once you have read them |
+| "has not passed `kit.py query`" or "needs `--plan <code>`" | Normal: the agent checks again and sends you the queries; reply `yes` once you have read them |
 | The agent asks for a yes but shows no SQL | It shortened the message. Say "show me the queries", and say yes only when you see them |
 | `CHECK WAITS`, or "not a code the broker is waiting for" | The broker is not running, or the yes was used, replaced or is over 30 minutes old: start the broker if needed (step 4), let the agent check again and say yes to the new message |
 
@@ -246,8 +245,8 @@ All documentation is listed in [docs/README.md](docs/README.md).
 ```
 kit/             the kit: script helpers (script.py), runner and isolated child (runner.py, _child.py), answer
                  templates (answer.py), login broker (broker.py), host adapters (hosts.py), one function per verb
-                 (api.py) and the command line (cli.py, `python -m kit`)
-content/rules/   the working rules, written into each workspace by `kit init`
+                 (api.py), what an agent calls (commands.py) and the command line (cli.py, `python -m kit`)
+content/card.md  the working rule, written into each workspace by `kit init`
 agent/           the data access the kit builds on: connectors (sqlite, mock, odbc), the read-only SQL guard
                  (datalake.py), sign-in in memory (credentials.py), the code check (pysandbox.py), skills, settings
 extensions/      added per environment (contract: docs/extensions.md):

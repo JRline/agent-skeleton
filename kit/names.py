@@ -238,17 +238,11 @@ def report(results: list[dict], table) -> str:
 
 # Looking around is welcome while a name is vague; the folder's files are not a dictionary.
 EXPLORE = (
-    "When no candidate fits, or the analyst is not sure of the name, look around first, as often as you need: `kit.py find "
-    "\"<word>\" \"<another word for it>\"` searches the saved data dictionaries loosely, and `kit.py check \"SELECT ...\" "
-    "--why \"<reason>\"` proposes a query of your own to the analyst. Do not search, list or open files in this folder to "
-    "find a name (old runs, input files, scripts, notes): they are not the data dictionary, and a word found there is not a "
-    "value in the data.")
+    "No candidate fits: `kit.py find \"<word>\" \"<another word for it>\"` searches the saved data dictionaries, and `kit.py query "
+    "\"SELECT ...\" --why \"<reason>\"` looks in the source. Never search the files in this folder for a name.")
 
 # The one order for settling a name, printed wherever a name is still open. Without it a model that meets an
 # unknown name searches the workspace's files (old runs, inputs, notes), where any match is a guess, not the data.
 SETTLE_ORDER = (
-    "Settle them in this order, and only here: 1. the data dictionary: for every one that may be a member of a "
-    "dimension (a product, book, desk, region), one lookup with all of them (`kit.py start \"<the same request>\" --lookup "
-    "<dataset>.<column>=<word>,<word> ...`; the dimensions are in the datasets' documentation), which shows the "
-    "analyst its query first; 2. then ask the analyst everything still open, "
-    "in one message, with the candidates as numbered choices. " + EXPLORE)
+    "A member of a dimension that no saved dictionary holds (a product, book, desk, region): `kit.py lookup <dataset> <column> "
+    "\"<word>\"` first. Then ask the analyst about all of them in one message, with the candidates as numbered choices. " + EXPLORE)

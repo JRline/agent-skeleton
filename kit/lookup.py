@@ -140,13 +140,12 @@ def report(dataset: str, column: str, terms: list[str], state: Path, table, refr
         if found == "USE":
             hits = [h for h in hits if h["how"] == "exact"]
         lines.append(f"\n### {term}: {found}")
-        if log:                  # a word naming a block stays open: the analyst picks the whole block or members
+        if log:                  # a word that is exactly a block's name means the whole block; the check's message says so
             selector = any(hits and hits[0]["level"] in g for g in connectors.datasets()[dataset].required)
             block = found == "USE" and hits[0]["depth"] < len(levels) - 1 and not selector   # RWA: chosen, not narrowed
-            options = ([f"{hits[0]['level']} = {hits[0]['value']} (whole block)",
-                        f"some {levels[-1]} values of it: {_members(hits[0]['block'])}"] if block else
+            options = ([f"{hits[0]['level']} = {hits[0]['value']}, all {len(hits[0]['block'])} {levels[-1]} values"] if block else
                        [f"{h['level']} = {h['value']}" for h in hits])
-            log(term, "ASK" if block else found, options, hits[0]["how"] if hits else "")
+            log(term, found, options, hits[0]["how"] if hits else "")
         if hits:
             lines += ["", table([[h["level"], h["value"], " > ".join(h["path"]) or "(top)", len(h["block"]),
                                   _members(h["block"]), h["how"]] for h in hits[:SHOWN]],
@@ -156,12 +155,11 @@ def report(dataset: str, column: str, terms: list[str], state: Path, table, refr
         if found == "USE":
             h = hits[0]
             if h["depth"] == len(levels) - 1:
-                lines.append(f"\nUse {h['level']} = '{h['value']}' and say so in the agreed request.")
+                lines.append(f"\nUse {h['level']} = '{h['value']}' and say so in the title or the Names line.")
             else:
                 lines.append(f"\n{term!r} names a whole block: {h['level']} = '{h['value']}', holding "
-                             f"{len(h['block'])} {levels[-1]} values. Decide with the analyst (default first): 1. the "
-                             f"whole block, filtering on {h['level']} = '{h['value']}'; 2. some of its {levels[-1]} "
-                             f"values, filtering on {levels[-1]} IN (...) with the ones they pick.")
+                             f"{len(h['block'])} {levels[-1]} values. Use all of it, unless the analyst asked for "
+                             f"some: then {levels[-1]} IN (...) with the ones they pick.")
         elif found == "ASK" and len(hits) == 1:
             lines.append(f"\nProbably {hits[0]['level']} = '{hits[0]['value']}' ({hits[0]['how']} match): confirm "
                          "with the analyst before using it.")

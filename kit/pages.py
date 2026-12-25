@@ -14,7 +14,7 @@ import re
 from html import escape
 from pathlib import Path
 
-from . import charts, runner
+from . import charts, runner, session
 
 ANSWER = "answer.html"
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "page.html"
@@ -68,7 +68,7 @@ def answer_page(record: dict, run_dir: Path, text: str, script: str) -> tuple[st
                                      ["Script variable", "Value"], next(ids))))
     body.append('<p class="muted">To re-run this analysis without the agent or the kit, or to share it: '
                 "analysis_standalone.py beside the script. This page is rewritten at every run.</p>")
-    return page(f"Answer: {title}", "[Workflow 4/5 · Answer]", body), len(drawn), problems
+    return page(f"Answer: {title}", session.mark(3), body), len(drawn), problems
 
 
 # ---------------------------------------------------------------- components

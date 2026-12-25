@@ -33,12 +33,12 @@ Markdown, and the analysis script.
 Rules that keep it portable:
 
 1. **The core never knows which host is running.** It takes arguments and returns plain dicts or text. Each
-   CLI verb is a thin wrapper around one function, `kit.api.<verb>(**args) -> dict`, so a later MCP server is
-   just another wrapper over the same functions.
+   CLI verb is a thin wrapper around one function. `kit/commands.py` holds the ones an agent needs (`start`, `query`, `run`,
+   `new`): plain values in, `{"ok", "text"}` out, so a later MCP server is just another wrapper over the same functions.
 2. **Content is written once, in the most widely supported format.** Skills follow the **Agent Skills `SKILL.md`
    layout**: a folder per skill with a `SKILL.md` that has `name` and `description` front matter, plus its
    resource files. Claude Code reads that layout as it is, and recent Copilot versions do too. Hosts that do not
-   pick skills themselves (Cline versions without workflows) get the matching skill printed by `kit start`.
+   pick skills themselves (Cline versions without workflows) read one with `kit describe <skill>`; `kit start` names the one that fits.
 3. **Content names no host features.** Skills say "add a cell that…" or "run the script with `kit run`", never
    "use Cline's Plan mode" or "call the Bash tool".
 4. **Guards live in the core, not in host rules.** A host rule can only ask. The core refuses. Where a host can
@@ -59,8 +59,11 @@ rebuilt at the end:
   queries through the guards, and records what each cell produced.
 - The answer is a template whose numbers are **references to script variables**. The model never types a
   number into it.
-- The script keeps the layout `kit new` wrote (docstring, Setup, `Step N:` cells, Answer); `kit check` refuses any
-  other (`runner.check_layout`), so plans, records and copies can rely on it.
+- **Two ways to get there.** For a question one query answers, the agent writes only the query (`kit query "SELECT ..." --answer
+  "<title>"`) and the kit writes the script around it (`kit/api.py` `ask`). For a question in two parts, several sources or an
+  input file, `kit new` writes the layout and the agent fills it. Checks, record, answer page and shared copy are the same.
+- The script keeps the layout the kit wrote (docstring, Setup, `Step N:` cells, Answer); `kit query <script>` refuses any
+  other (`runner.check_layout`), so messages, records and copies can rely on it.
 - Each run that answers also writes `analysis_standalone.py` (`kit/standalone.py`): the same analysis cells with a
   Setup cell that connects by itself (standard library, pandas, pyodbc for ODBC sources; connection strings only,
   no sign-in), asking for the user ID and the password (getpass) and keeping them in memory. Anyone can run or
@@ -69,7 +72,6 @@ rebuilt at the end:
 ```python
 """RWA by division, FY2025Q3 end vs latest.
 Request: /usage_comparison RWA by division, FY2025Q3 end vs latest
-Skill: usage_comparison
 Dates: 2025-09-30 (FY2025Q3 end) vs 2026-03-26 (latest CLOSED date in today's profile)
 """
 # %% Setup (written by kit new; do not edit)
@@ -118,15 +120,15 @@ instructions):
 | `kit/pages.py`, `kit/templates/page.html`, `kit/charts.py` | The analyst's answer page: one predefined template (a warm, quiet look: ivory, clay accent, serif headings; self-contained, a Copy button per table that sends tab-separated raw numbers for Excel plus HTML), filled by `pages.py`; charts from `page.json` drawn as inline SVG (bar, barh, stacked bars, line, pie) with the exact value on hover for every kind, a crosshair on lines and legend keys that highlight a series on click (up to 5,000 points; each table shown once, long ones linked as CSV); category labels thinned and slanted so none overlap or leave the picture, axis labels that never repeat, a legend that wraps | — |
 | `kit/names.py` | `kit find`: the analyst's words matched against the connectors' and the workspace's `glossary.md` and the datasets' documentation (glossary, exact, initials, shared word, close spelling), with a verdict USE / ASK / NOT FOUND. Documentation only | `connectors.datasets` |
 | `kit/settle.py` | The gates in `kit check` that names were settled before the query: filter values on dimensions must be known (docs, glossary, lookups); the analyst's open words (`.kit/names.json`) must be answered in the docstring's `Names:` lines, shown in the check's message; each query's rows are estimated (from lookups, else the profile: an upper bound per filtered level, capped by the paths in use) and whole-table pulls refused, unless the docstring's `Large extract: up to N rows (<reason>)` line covers it (at most 1,000,000, and not above twice the estimate), shown in the check's message for the analyst | `connectors`, `names`, `profile` |
-| `kit/start.py` | `kit start "<request>"`: the fixed first command of every analysis. Opens a session and prints only the request's slice of each layer, in the layers' order: (1) meaning in the data: the datasets the skill names (else those the request's names hit), plus any dataset whose own dimension column the request names ("counterparties"), in full; the others one line each with their description; one line per name, the `OPEN NAMES` order (`--profile` first reads the profiles of up to 3 of them, so names are checked against their cached dictionaries); (2) skill: the matching skill in full, others one line; (3) run: the `new` command. Again with the same request: names and lookups only. About 2,400 tokens where `brief` prints 6,000 | `session`, `brief`, `names`, `lookup`, `status` |
+| `kit/start.py` | `kit start "<request>"`: the fixed first command of every analysis. Opens a session and prints only what the next query needs: the grain, filters and measures of the datasets this request uses (the fewest that hold its names, at most two, plus any whose own column it names), the other datasets in one line each, the dates loaded, what each word became, the words still open, and what to do next. It names the skill that fits and does not print it. A word that is exactly the name of a block (a division) means the whole block; the message the analyst approves says so. Reads the names and dates first, after the analyst's yes, once a day (`--no-profile` leaves it out). Again with the same request and `--lookup` or `--names`: names only | `session`, `brief`, `names`, `lookup`, `status` |
 | `kit/excel.py` | `answer.xlsx` beside `answer.html` for every run that answers: an About sheet (the answer, request, script and run) and one sheet per answer table, numbers as numbers, header frozen; built from the run's saved CSVs (reads nothing new); a table longer than a sheet stays CSV only | `openpyxl` |
 | `kit/profile.py` | `kit profile <dataset>` (and `start --profile`): members per hierarchy level and the dates loaded per split (first, latest, how many), from the dataset's small views (`dictionary`, `dates`), never the fact table; `--scan` reads the dataset itself once within its required filters (defaults and `--where`), only where it names no view and the analyst agrees. A dictionary view of up to 20,000 paths is cached whole: `find`, `start` and `lookup` then check names against it (several datasets at once: the same word in two dictionaries is asked, a node is asked as whole block or members) with no query. Kept a day; the size check reads it (an upper bound per filtered level) instead of guessing, and `check` refuses MIN/MAX of a date column the profile holds | `runner`, `connectors` |
-| `kit/session.py` | The analysis session in `.kit/session.json`: id, request, stage (1–5), skill, run state. `start` opens one (and drops the last request's open names, so they cannot reach the next script); `new`, `check` and `run` move it; every command's output ends with its card (stage mark, request, skill, meaning, run, NEXT options). The newest output holds the whole state, so nothing depends on the conversation's history | `settle` |
+| `kit/session.py` | The analysis session in `.kit/session.json`: id, request, stage (1 to 3), skill, run state. `start` opens one (and drops the last request's open names, so they cannot reach the next script); `new`, `check` and `run` move it; every command's output ends with its card (stage mark, request, run state, and NEXT options after an answer). The newest output holds the whole state, so nothing depends on the conversation's history | `settle` |
 | `kit/launch.py`, `kit_here.py` | Self-setup: the host's global rule (`kit install --host cline`) tells the agent, in a folder with no `kit.py`, to call `kit_here.py`, which switches to the kit's interpreter, sets up the folder (`kit init`) and runs `start` | `hosts`, `cli` |
 | `kit/brief.py` | `kit brief`: status, every skill and dataset in full, the glossaries, the request's names (`find`) and any lookups in one command, for hosts that ask a click per command (Cline; rule `content/host_rules/cline.md`) | `status`, `names`, `lookup` |
 | `kit/lookup.py` | `kit lookup`: a dimension's real values (dataset file `dimensions:`, optional `dictionary:` view), read by a query the kit writes, kept a day, matched against the analyst's words; analysis SQL may not match names (`runner.fuzzy_problem`) | `connectors`, `datalake.check_required_filters` |
 | `kit/gate.py` | The analyst's yes for every query the kit would send (profile, lookup, scan, one of the agent's own). `need` raises when a query has no yes; the command then ends with `message`: the exact SQL for the chat, noted in `.kit/approval.json`. After the yes `kit run --plan <code>` opens the gate for those queries only (`use`), repeats the command and closes it. Once, within 30 minutes | `approval`, `broker`, `runner` |
-| `kit/query.py` | One query the agent writes to look around: `kit check "SELECT ..."` (or a `.sql` file). Checked like a script's query, in the source's dialect, with every required filter. What the check cannot judge it tells the analyst: amounts, whole rows, a range over 31 days, columns the dataset's file does not describe, functions the parser does not know. At most 5,000 rows, kept a day in `.kit/queries/`; names seen there count as known, numbers never feed an answer | `gate`, `datalake`, `filters` |
+| `kit/query.py` | One query the agent writes to look around: `kit query "SELECT ..."` (or a `.sql` file). Checked like a script's query, in the source's dialect, with every required filter. What the check cannot judge it tells the analyst: amounts, whole rows, a range over 31 days, columns the dataset's file does not describe, functions the parser does not know. At most 5,000 rows, kept a day in `.kit/queries/`; names seen there count as known, numbers never feed an answer. `conditions` reads a query's filters back in plain lines for the message | `gate`, `datalake`, `filters` |
 | `kit/near.py` | Loose matching of a vague word against the saved dictionaries, for `kit find`. Sends nothing | `profile`, `names` |
 | `agent/dialects.py` | Each source's SQL dialect (`DIALECT` in `connector.py`): common names mapped to sqlglot's, an unknown one reported by `kit status`, the row limit and date literals written in it, and the line that tells the agent which SQL to write | `sqlglot` |
 | `kit/filters.py` | The WHERE of every query the kit writes itself (`lookup`, `profile`): each of the dataset file's `required_filters` from its `default_filters` or `--where`, else `NEEDS A FILTER` with the values loaded, and nothing is read. No column matched with itself, no split over the whole table in place of a filter. `datalake.check_required_filters` checks the SQL again where it is sent, for scripts too | `connectors`, `profile` |
@@ -139,7 +141,8 @@ instructions):
 | `kit/content.py` | Loads skills, dataset notes and templates from `content/` | `skills.py` (parser extended for the folder layout) |
 | `kit/status.py` | `status`: each data source's state (READY, needs the analyst's sign-in, needs the administrator) from settings and local files only, recent analyses, and the numbered next steps the agent offers | `connectors`, `skills` |
 | `kit/api.py` | One function per verb: `status`, `new`, `check` (a script or one query: the checks, then the message that shows every query's SQL in the chat, with the code; records the script's fingerprint), `run` (only a script whose current version passed `check`, with that check's plan code; writes `answer.html`), `page` (redraws `answer.html` from the last run's record and `page.json`; runs nothing), `describe`, `grade`, `guard`, `init` | — |
-| `kit/cli.py` | `kit <verb>`: argument parsing over `api`, printing plain text | — |
+| `kit/commands.py` | What an agent calls: `start`, `query`, `run`, and `new` for a script. Each returns `{"ok", "text"}`, the whole text the agent reads, and knows nothing of the terminal. An MCP server would register these four | `api` |
+| `kit/cli.py` | `kit <verb>`: argument parsing over `commands` and `api`, printing plain text | — |
 
 Each run's record sits next to its script:
 - `runs/<run>/analysis.py`;
@@ -155,24 +158,16 @@ produced the run, so eval results can be compared across Cline, Claude Code and 
 ```
 content/
   card.md                the working rule: the whole procedure in one file, all a host needs to load
-  rules/                 background for it, one topic per file (neutral wording)
-    01-role.md             what the agent is for, and the standard procedure (setup, request, script, answer, next steps)
-    02-setup.md            the SETUP line of kit start; what to do for each source state; never start the broker
-    03-script.md           one script per analysis, one cell per step, run with kit run
-    04-evidence.md         no arithmetic in replies; numbers only as {references} in answer()
-    05-feedback.md         a rejection with a reason: make that change in that cell and resend
-    06-next-steps.md       end every reply with numbered options, by stage
   skills/
     usage_comparison/
       SKILL.md             name, description (+ our fields: datasets, source); Steps, Checks, Output
-      template.py          the cells kit new writes, one per step
       reference.md         optional: definitions the steps rely on
   datasets/                one note per dataset (columns, required filters, meanings)
 ```
 
-Moving today's skills over: the front matter and the `## Steps / ## Checks / ## Output` sections stay. The
-steps are reworded from tool calls ("one sql_query … save_as …") to cells ("a cell with one `run_sql` …"), and a
-`template.py` is added. Our extra front-matter fields (`datasets`, `source`, `when_to_use`) are allowed in
+Moving today's skills over: the front matter and the `## Steps / ## Checks / ## Output` sections stay, and the steps are reworded
+from the old tool names to the kit's. A skill is guidance, never a form: its steps do not become cells, and no check compares a
+script with it (decided 2026-12-25, after a skill with many sub-points gave a script of 138 empty cells). Our extra front-matter fields (`datasets`, `source`, `when_to_use`) are allowed in
 `SKILL.md`; hosts ignore fields they don't know. `when_to_use` is folded into `description`, since that is the
 field hosts use to pick a skill.
 
@@ -184,8 +179,8 @@ a `.gitignore` of `*` in each: analyses stay in one known place in the project a
 
 | | Cline (now) | Claude Code (later) | GitHub Copilot (later) |
 |---|---|---|---|
-| Rules (every host: the same card from `content/card.md`, longer background in `kit-rules/*.md`, and `AGENTS.md`) | the card as `.clinerules/00-kit.md` (loaded every turn) | the card as `kit-rules/00-kit.md`, imported by `CLAUDE.md` with `AGENTS.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
-| Skills | printed by `kit start` (works without Cline workflows) | `.claude/skills/<skill>/` (copied as is), and printed by `kit start` | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
+| Rules (every host: the same card from `content/card.md`, and `AGENTS.md`) | the card as `.clinerules/00-kit.md` (loaded every turn) | the card as `kit-rules/00-kit.md`, imported by `CLAUDE.md` with `AGENTS.md` | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` |
+| Skills | named by `kit start`, printed by `kit describe <skill>` (works without Cline workflows) | `.claude/skills/<skill>/` (copied as is), and the same commands | Agent Skills folder (copied as is) or `.github/prompts/<skill>.prompt.md` |
 | Hiding data from the agent | `.clineignore` | permission deny rules for `Read(runs/*/results/**)` and similar | content exclusion settings |
 | Fewer approvals | "Execute safe commands" for the verbs that touch no data | allow rules for every other verb that sends no query; ask rules, in every permission mode, for `run` (the only one that sends queries) and edits in `runs/` (Bash and PowerShell); auto and bypass modes off | tool approval settings |
 | Guard before an action | rules only, plus your approval | `PreToolUse` hook calling `kit guard` | rules plus approval (hooks where available) |
@@ -199,30 +194,32 @@ have none); the kit, not the model, keeps the session
 (`kit/session.py`) and ends every output with its card, so the next step comes from stored state. Context follows
 the same idea: one rule file is loaded every turn and holds the whole procedure by itself (some hosts load only rules:
 no workflows, no skills, no `AGENTS.md`), and the details of this request arrive in the output of the command
-that starts it (`start` for names and skill, `new` for the script rules, `check` and `run` for theirs), with only
-this request's dataset and skill in full. The card names the three layers' parts of the analysis: skill, meaning
-in the data, run. The kit cannot see where a host's conversation begins: a second question asked in an old task is
+that needs them (`start` for filters, dates and names, `new` for the script rules, `query` and `run` for theirs). The kit cannot see where a host's conversation begins: a second question asked in an old task is
 caught only by the card's rule and `start`'s notice, which is why the analyst's habit is "new question, new task".
 
 Check the exact file names and settings against each host's own documentation when its adapter is built. They
 change between versions, which is one more reason to keep them confined to this one layer.
 
-**MCP later.** `kit/mcp_server.py` would expose `kit.api` as MCP tools. It must be written with the standard
-library (MCP over stdio is JSON-RPC), unless you approve adding an MCP package to `requirements.txt`. The core
-doesn't change for it.
+**MCP later.** The owner's plan is that the last stage of this kit is an MCP server, once the production host supports one (the
+production Cline does not, 2026-12-25). `kit/mcp_server.py` would register `start`, `query`, `run` and `new` from
+`kit/commands.py` as tools. It must be written with the standard library (MCP over stdio is JSON-RPC), unless you approve
+adding an MCP package to `requirements.txt`. The checks, the yes and the broker do not change. Left for that stage: the texts name
+the next command line (`api.COMMAND`), so the server needs its own wording there, and the host's prompt must be on for `run`.
 
 ## 7. Running it (identical in every host)
 
-1. `kit new "<title>" --skill usage_comparison` creates `runs/R1/analysis.py` from the skill's template.
-2. The agent fills in the cells, and you approve the diff.
-3. `kit run runs/R1/analysis.py` checks the script, runs it, records the cells and prints the report: each cell's
-   status and preview, the filled answer and the evidence check.
-4. After an error or your feedback, the agent edits one cell and runs it again. Unchanged queries come from the
-   cache, so the 15-minute queries aren't sent again.
-5. The agent replies with the filled answer from the report.
+**A question one query answers** (three steps: request, query, answer):
 
-With Cline, that is about 5 approvals per task (two of them a yes in the chat). With Claude Code, the verbs that touch no data run without asking;
-reading data and script edits still ask.
+1. `kit start "<question>"`. The first time each day it asks for a yes to read names and dates; `kit run --plan <code>` reads them.
+2. `kit query "SELECT ..." --answer "<title>"` checks the query, writes the script around it and prints the message for the
+   analyst: the SQL, its filters in plain lines and what each word became.
+3. After the yes, `kit run --plan <code>` sends it and prints the ANSWER message with the figures.
+
+That is four commands and two yeses, or two commands and one yes when the names were read earlier that day.
+
+**A question in two parts, several sources or an input file:** `kit new "<title>"` instead of step 2. The agent fills the script in
+one edit and runs `kit query <script>`; one message shows all its queries, and one yes covers them. After an error or your
+feedback it edits one cell and checks again; unchanged queries replay from their saved results.
 
 ## 8. Where each rule is enforced
 
@@ -269,12 +266,13 @@ Done 2026-12-03: this branch now holds only the kit and what it uses.
    the report, on the mock lake.
 2. Partly done (2026-12-03): the login broker (`kit/broker.py`, `kit broker`, run by the analyst in their own
    terminal) and `kit describe` / `kit skills`. Still to do: the query cache and `kit/evidence.py`.
-3. Partly done: `content/rules/`. The skills are still read from `extensions/skills/` and rendered for each host
-   (`kit/hosts.py`, with a note mapping the old tool names to cells); converting them to `SKILL.md` +
-   `template.py` remains.
+3. Partly done: `content/card.md`. The skills are still read from `extensions/skills/` and rendered for each host
+   (`kit/hosts.py`, with a note mapping the old tool names to cells); converting them to `SKILL.md`
+   remains.
 4. Partly done: `kit init --host cline|claude <folder>` (Claude Code moved up from stage 5) and `kit install`
    (self-setup), with a setup guide (`docs/deploy_kit.md`). A Claude Code dry run on one golden task answered
    correctly; manual Cline trials and nine simulated Cline-style runs (names, dates, drill-downs, linked views) all
    answered. Still to do: counting approvals in the production Cline; `kit grade`.
 5. When available: the `kit guard` hook for Claude Code, then `hosts/copilot`. Grade the same golden tasks and
    compare with Cline.
+6. Last: the MCP server over `kit/commands.py` (§6), when the production host supports MCP.

@@ -105,15 +105,14 @@ For Cline, it writes:
 
 | File | What it is for |
 |---|---|
-| `kit.py` | The launcher the agent calls (`python kit.py start / new / check / run`). It points to the kit's folder and its interpreter: don't edit it, run `kit init` again instead. |
-| `.clinerules/00-kit.md` | The working rule, complete in one file (about 3,600 tokens, loaded every turn): the first command, every command and when to use it, the five stages step by step with the message forms, an example script, what to do for each result of `check` and `run`, and what the agent must never do. It needs no other file, workflow or skill feature. The commands print the rest (datasets, names, dates, the skill's steps). The same text serves every host. |
-| `kit-rules/01-role.md` … `06-next-steps.md` | Longer background on each stage, for people and rare cases. Not loaded, and no step depends on it. |
+| `kit.py` | The launcher the agent calls (`python kit.py start / query / run`). It points to the kit's folder and its interpreter: don't edit it, run `kit init` again instead. |
+| `.clinerules/00-kit.md` | The working rule, complete in one file (about 1,250 tokens, loaded every turn): the three steps (request, query, answer), when a yes is needed, and what the agent must never do. It needs no other file, workflow or skill feature. The commands print the rest when it is needed. The same text serves every host. |
 | `glossary.md` | Your own words for things in the data (`- Markets: division = Global Markets`). The agent adds a line only after you confirm a meaning; `kit init` never overwrites it. |
-| `AGENTS.md` | The index: the card, every rule file by its exact path, and the commands. Rules refer to each other by path too. |
+| `AGENTS.md` | Points to the rule and lists the main commands. |
 | `.clineignore` | Hides `runs/*/results/` (the query results) and `.kit/` (the broker's address and key) from Cline. The agent sees results only through the kit's report. |
 | `runs/` | One folder per analysis. |
 
-The rules name the command that works on this machine: `python3 kit.py` where there is no `python` command.
+The rule names the command that works on this machine: `python3 kit.py` where there is no `python` command.
 
 Input files (spreadsheets, CSVs) that `read_input("<name>")` reads go in the kit's `sandbox/inputs/` folder for now.
 The workspace does not have an inputs folder of its own yet.
@@ -128,8 +127,8 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
    `.clinerules/` and `.clineignore` from the workspace root. Opened one level up, or on the kit's own folder, it works
    without the rule (`kit.py` cannot see which folder is open, so `kit init` prints the folder to open).
 2. **Check the rule is on.** In Cline's rules popover (under the chat box), `00-kit.md` should be
-   listed and switched on. A quick test: ask a question; the first command must be `kit.py start ... --profile` and
-   each reply must start with `[Workflow N/5 · ...]`.
+   listed and switched on. A quick test: ask a question; the first command must be `kit.py start "<your question>"` and
+   each reply must start with `[Workflow N/3 · ...]`.
 3. **Auto-approve.** You approve each query in the chat with a yes, after the kit has checked it and the agent has shown
    you its SQL. The kit cannot see the chat, so Cline's own prompt on `kit.py run` is the second look:
    - Keep **"Edit files"** set to ask: each script edit is shown to you as a diff.
@@ -141,8 +140,8 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
    - Keep reads of project files set to ask if you can: the agent needs no file reads (the commands print
      everything), so a read request shows it has gone off the procedure. `.clineignore` hides the results and the
      broker files in any case.
-   - If your Cline asks for every action, nothing changes: the procedure is built for one command per stage
-     (about four or five approvals per analysis).
+   - If your Cline asks for every action, nothing changes: a simple question needs four commands
+     (`start`, `run` for the names and dates, `query`, `run`).
 4. **Terminal.** Cline runs `kit.py` in VS Code's terminal and reads its output. If Cline says it cannot read the
    output ("shell integration unavailable"), update VS Code and set the default terminal profile to bash, zsh or
    PowerShell.
@@ -151,11 +150,11 @@ removes the ones an earlier `kit init` wrote that are no longer used (listed in 
 
 ## Daily use
 
-- **A new question: a new Cline task.** Type the question; the agent's first command is `kit.py start ... --profile`. Approve
+- **A new question: a new Cline task.** Type the question; the agent's first command is `kit.py start`. Approve
   it; the agent shows what your words mean in the data and asks about anything open.
-- After each step the agent offers the next options (the session card at the end of every kit output). Pick one.
+- After an answer the agent offers the next options. Pick one, or ask a follow-up.
 - You say yes to each message that shows queries: usually one for names and dates at the start (saved for a day), one for
-  the script, and one for each extra look in the data. You also approve the script edit.
+  the answer's query, and one for each extra look in the data. Only a question that needs a script adds an edit to approve.
 - A follow-up on the same analysis (other dates, another breakdown, a drill-down) stays in the same task. A
   different question goes to a new task: the conversation would otherwise carry the last analysis's names and
   dates into it. The agent says so if you ask one in the old task.
@@ -221,23 +220,23 @@ Where `python` is only the Microsoft Store stub, `kit init` writes `py kit.py` i
 ## 8. Run an analysis
 
 Start a new Cline task and ask, e.g. "How did RWA by division change between 2025-09-30 and the latest date?".
-The agent's first command is `kit.py start ... --profile`: it picks the skill that fits and shows what your words mean in the
-data. The agent then:
+The agent then:
 
 | Step | What the agent does | What you approve |
 |---|---|---|
-| 0 | `python kit.py start "<your question>" --profile`: opens the session and prints, for this question only, what your words mean in the data (the datasets it needs, including one whose column you name, e.g. "counterparties"), the suggested skill and the next command. It starts with one setup line; the full status (which sources are ready, whether you need to sign in: step 7) only when a source is not ready | the command |
-| 1 | Part of the same command (`--profile`): reads the datasets' small dictionary and dates views (never the data itself; `kit.py profile <dataset> --scan` only if you allow it), caches a dictionary of up to 20,000 paths, and checks every word against it with no further query. The first time each day it shows you these queries and waits for your yes. Asks you, in one message with numbered choices, about each open name ("Markets": Global Markets or Market risk? a node with several members: the whole block or some?), a relative date (offered as the dates loaded) and a missing measure or period; `kit.py lookup` only for a name no cached dictionary holds. Then sends the agreed request as bullets | the yes for the names-and-dates queries, and "agree"; `glossary.md` in your workspace remembers meanings you confirmed |
-| 2 | `python kit.py new "<title>" --skill <skill> --request "..."`: creates `runs/<date>-<title>/analysis.py` with one cell per step | the command |
-| 3 | Fills the cells: `run_sql(...)` queries, pandas steps, and an `answer()` template whose numbers are script variables | the edit, shown as a diff |
-| 4 | `python kit.py check runs/<folder>/analysis.py`: checks the code and every query (one SELECT, documented datasets, required filters) without running anything. A problem goes back to the agent, which fixes the cell and checks again; you are not asked | nothing, if "Execute safe commands" is on |
-| 5 | Sends you a message in the chat with every query's SQL, its source, the names it settled and anything to look at (a large extract, a query reused from an earlier run). Reply `yes`, or say what to change | **your yes: this is the approval of the queries** |
-| 6 | `python kit.py run runs/<folder>/analysis.py --plan <code>`: runs the checked script in an isolated process and prints a report. The kit refuses a script that changed since its check | **the command: a second look before data is read** |
-| 7 | On an error, fixes the cell named in the report, checks and runs again | each edit and run |
-| 8 | Writes `runs/<folder>/answer.html` (the answer, any charts, its result tables, each step as it ran with its queries folded, where each number comes from) and `answer.xlsx` (the same tables for Excel), and replies with the ANSWER message from the report, unchanged (the text and a pointer to the file), then numbered next steps (a drill-down, other dates, another breakdown, how a number was made, a new analysis) | — |
+| 1 Request | `python kit.py start "<your question>"`: prints, for this question only, the filters, the dates loaded and what your words mean in the data. The first time each day it shows you the small queries that read names and dates (never amounts) and waits for your yes. It asks you, in one message with numbered choices, only about what is open: a name with several matches ("loans") or a vague date ("lately") | the yes for the names-and-dates queries |
+| 2 Query | `python kit.py query "SELECT ..." --answer "<title>"`: checks the query (one SELECT, documented datasets, required filters, known names) without running it, and sends you one message: the SQL, its filters in plain lines ("Selects", "Usual filters") and what each of your words became. A failed check goes back to the agent, not to you | **your yes: this is the approval of the query** |
+| 3 Answer | `python kit.py run --plan <code>`: runs exactly that and sends you the figures, written by the kit, with a link to `runs/<folder>/answer.html` (tables, charts, the query behind each figure) and `answer.xlsx` | **the command: a second look before data is read** |
 
-Every reply ends with a short numbered list of next steps, the recommended one first: reply with the number to pick
-one. After three failed runs on the same problem the agent stops and offers options instead of retrying.
+A name that is exactly a block in the data ("Global Markets", a division) means the whole block, and the message says so. Say so if
+you want only some of its members.
+
+**When one query is not enough** (a question in two parts, several sources, a file of yours), step 2 has a script: `python kit.py new
+"<title>"` creates `runs/<date>-<title>/analysis.py`, the agent fills it in one edit (you approve the diff), and `python kit.py
+query <script>` shows all its queries in one message for one yes. On an error the agent fixes the cell named in the
+report, checks and asks for a new yes.
+
+Each answer ends with a short numbered list of next steps: reply with the number to pick one. After three failed runs on the same problem the agent stops and offers options instead of retrying.
 
 Count the approvals a task takes: that is the baseline for the next build stage.
 
@@ -246,8 +245,8 @@ at full granularity. When you do want a large table (e.g. 50,000 rows for Excel)
 `Large extract: up to N rows (<reason>)` to the script's docstring (at most 1,000,000, and not more than twice the
 estimate), and the check's message shows it for your approval. Long tables are linked as CSV from the answer page.
 
-**Follow-ups and rejections.** Ask a follow-up in the same chat: the agent adds cells to the same script and runs it
-again. When you reject an edit or a result, give a reason. The rules tell the agent that your reason outranks its
+**Follow-ups and rejections.** Ask a follow-up in the same chat: the agent sends a new query (or adds a cell to the script)
+and asks for a yes. When you reject an edit or a result, give a reason. The rules tell the agent that your reason outranks its
 plan.
 
 ## 9. Where the results are
@@ -281,8 +280,8 @@ rewrites it; a failed run removes it, so it always matches the latest answer.
 | "ask the analyst to start the broker…", or a source shows NEEDS THE ANALYST in `kit.py status` | The source needs a login: start `python kit.py broker` in your own terminal (step 7). |
 | A source shows NEEDS THE KIT'S ADMINISTRATOR in `kit.py status` | The status line says what is missing (local data, the pyodbc package, a connector that could not be loaded): fix it in the kit's folder (steps 3 and 4). |
 | "source='X' is wrong…" | The agent used the dataset name as the source. The message names the right one, and the agent normally fixes it on the next run. |
-| The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly, `cat` on a data file) | Not normal: reject it with the reason "only through kit.py". Every query belongs in the script, where it is checked and shown to you first. Check that the workspace has the current rules (`.clinerules/00-kit.md` and `kit-rules/`; run `kit init` again if not). |
-| "kit run: … has not passed `kit.py check` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the queries again, and waits for your yes. |
+| The agent queries data in the terminal (`python -c`, `sqlite3`, running `analysis.py` directly, `cat` on a data file) | Not normal: reject it with the reason "only through kit.py". Every query belongs in the script, where it is checked and shown to you first. Check that the workspace has the current rules (`.clinerules/00-kit.md`; run `kit init` again if not). |
+| "kit run: … has not passed `kit.py query` in its current form" | Normal: the agent ran before checking, or edited after the check. It checks, sends you the queries again, and waits for your yes. |
 | "kit run: … needs `--plan <code>`" | The agent tried to run without your yes. It should send you the message with the queries; ask it to if it doesn't. |
 | `CHECK WAITS` … the broker's window, which is not running | Start the broker (step 7), tell the agent "signed in", and it checks again. |
 | "this is not a code the broker is waiting for", or "this code is not for the queries that wait now" | The yes was used, is older than 30 minutes, was replaced by a newer check, or the broker was restarted. The agent checks again; say yes to the new message. |
@@ -290,15 +289,14 @@ rewrites it; a failed run removes it, so it always matches the latest answer.
 | "could not be read as SQL, so it is not sent" for a query that is right | The connector's `DIALECT` does not name the database behind it: set it in `connector.py` (docs/extensions.md). `kit.py status` names an unknown one. |
 | "The broker was started before the kit was updated" | It cannot give the check a code: Ctrl+C in its window, then start it again. |
 | "This query is not in the plan the analyst approved" | A value in the query was not a number, a date or a name when it ran. Nothing was sent; the agent rewrites the query and checks again. |
-| The answer has numbers that are not in the report's ANSWER | Ask the agent to reply with the ANSWER text only (rule `04-evidence.md`). |
+| The answer has numbers that are not in the report's ANSWER | Ask the agent to reply with the ANSWER text only. |
 | The kit's folder was moved or renamed | Run `kit init` again from the new location: `kit.py` stores the old path. |
 
 ## Claude Code instead of Cline
 
     python -m kit init --host claude ~/analysis
 
-This writes the same card and rules as for Cline (`kit-rules/00-kit.md`, the full rules in `kit-rules/`), an
-`AGENTS.md` index, a `CLAUDE.md` that imports the index and the card (`@AGENTS.md`, `@kit-rules/00-kit.md`),
+This writes the same rule as for Cline (`kit-rules/00-kit.md`), an `AGENTS.md` index, a `CLAUDE.md` that imports the index and the card (`@AGENTS.md`, `@kit-rules/00-kit.md`),
 `.claude/skills/<skill>/SKILL.md`, and `.claude/settings.json`. The analysis flow is the same: `kit.py start` first,
 the session card after every command, one analysis per conversation.
 The settings file allows every `kit.py` command that sends no query without asking. It asks before `kit.py run` and every edit in `runs/`, whatever the permission

@@ -29,7 +29,7 @@ from sqlglot import exp
 
 from agent import config, credentials, datalake, dialects, pysandbox
 
-from . import broker
+from . import broker, session
 
 STATE_DIR = lambda: config.SANDBOX_DIR / ".kit"   # where the broker's address is; set by kit.api
 
@@ -93,10 +93,9 @@ LAYOUT = ('Keep the layout `kit new` wrote: the docstring (title, Request, Skill
           '"# %% Answer" with only the answer(...) call')
 
 
-def check_layout(text: str, skill_steps: int | None = None) -> list[str]:
+def check_layout(text: str) -> list[str]:
     """The script's shape, which the plan, the record and the shared copy all rely on: the cells `kit new` wrote,
-    in order, each step's code in its own cell. `skill_steps`: how many steps the script's skill has (one cell
-    each). Run by `kit check` beside check_script; an agent that rewrites the file freely is sent back here."""
+    in order, each step's code in its own cell. Run by the check beside check_script; an agent that rewrites the file freely is sent back here."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -132,9 +131,6 @@ def check_layout(text: str, skill_steps: int | None = None) -> list[str]:
                             "order (a step may wait only while every step after it and the Answer wait too).")
     if steps and not any(written):                          # a plan that does nothing is not worth an approval
         problems.append("no Step cell has code yet: write the steps (at least Step 1) before checking.")
-    if skill_steps and len(steps) < skill_steps:
-        problems.append(f"the skill has {skill_steps} steps and the script has {len(steps)} Step cells: one cell "
-                        "per skill step, in the skill's order (a follow-up's cells come after them).")
     return _layout(problems)
 
 
@@ -525,30 +521,74 @@ def _slug(text: str) -> str:
 
 # ---------------------------------------------------------------- the report
 
+CHAT_ROWS = 10               # rows of an answer's table repeated in the chat when its text names no figure
+
+
+def _figures(column) -> list[str]:
+    """A column as an analyst reads it: 33,040 and 4,200, or 0.0345. Years and id
+    numbers stay as they are."""
+    import pandas as pd
+    if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_bool_dtype(column):
+        return ["(none)" if pd.isna(v) else str(v) for v in column]
+    known = column.dropna()
+    plain = pd.api.types.is_integer_dtype(column) and (known.between(1900, 2100).all()
+                                                         or re.search(r"(^|_)(id|year|code)s?$", str(column.name), re.I))
+    whole = (known == known.round()).all() or known.abs().max() >= 1000
+    return ["(none)" if pd.isna(v) else str(v) if plain else f"{v:,.0f}" if whole else f"{v:,.4g}" for v in column]
+
+
+def _values(answer: dict, folder: Path) -> list[str]:
+    """The figures of an answer whose text holds none (one query, kit/api.py `ask`), read from the saved result: the
+    analyst sees them in the chat, and no model copied them."""
+    import pandas as pd
+    if not _one_query(answer):
+        return []
+    frame = pd.read_csv(folder / next(iter(answer["tables"].values())))
+    if frame.empty:
+        return ["", "No rows: no data matches these filters."]
+    top, names_ = frame.head(CHAT_ROWS), list(frame.columns)
+    columns = {c: _figures(top[c]) for c in names_}
+    labels = [c for c in names_ if not pd.api.types.is_numeric_dtype(top[c])]
+    lines = []
+    for n in range(len(top)):
+        label = ", ".join(columns[c][n] for c in labels)
+        rest = [c for c in names_ if c not in labels]
+        values = columns[rest[0]][n] if label and len(rest) == 1 else "; ".join(f"{c} {columns[c][n]}" for c in rest)
+        lines.append("- " + ": ".join(x for x in (label, values) if x))
+    more = len(frame) - CHAT_ROWS
+    return ["", *lines] + ([f"- and {more:,} more rows in the full answer"] if more > 0 else [])
+
+
+def _one_query(answer: dict | None) -> bool:
+    """An answer whose figures are only in its table: its text names none."""
+    return bool(answer and answer["tables"] and not answer["bindings"])
+
+
 def report(record: dict, answer_file: str | None = None, how: str = "", charts: int = 0,
-           problems: list[str] = ()) -> str:
+           problems: list[str] = (), folder: Path | None = None) -> str:
     """What the agent reads after a run: status, each cell, each query, the filled answer. The analyst's copy of
     the answer is `answer_file` (answer.html): the chat message gives its text and points there; `how` opens it."""
     lines = [f"Run {record['run']} of {record['script']}: {record['status'].upper()} ({record['seconds']} s)"]
     for p in record.get("problems", []):
         lines.append(f"  ! {p}")
-    if record["cells"]:
+    simple = record["status"] == "answered" and _one_query(record.get("answer"))    # its message below says it all
+    if record["cells"] and not simple:
         lines += ["", "Cells:", "", markdown_table([[c["cell"], c["title"], c["line"], "ok" if c["ok"] else "FAILED"]
                                                 for c in record["cells"]]
                                                + [[c["cell"], c["title"], c["line"], "not run"]
                                                   for c in record.get("not_run", [])], ["Cell", "Title", "Line", "Result"])]
-    if record["queries"]:
+    if record["queries"] and not simple:
         lines += ["", "Queries:", "", markdown_table(
             [[f"q{q['q']}", q["cell"], q.get("source") or "", q["rows"] if q["ok"] else None,
               (f"{q['path']} (saved result of run {q['reused_from']}, not sent again)" if q.get("reused_from")
                else q["path"]) if q["ok"] else f"{'failed' if q.get('sent') else 'refused'}: {q['error']}"]
              for q in record["queries"]],
             ["Query", "Cell", "Source", "Rows", "Result"])]
-        empty = [f"q{q['q']}" for q in record["queries"] if q["ok"] and not q["rows"]]
-        if empty:          # the usual sign of a name the data does not have ("Markets" for "Global Markets")
-            lines += ["", f"! {', '.join(empty)} returned no rows. Check each filter value the request named with "
-                      "`kit.py find` before anything else, and never report an empty result as a zero."]
-    for cell in record["cells"]:
+    empty = [f"q{q['q']}" for q in record["queries"] if q["ok"] and not q["rows"]]
+    if empty:              # the usual sign of a name the data does not have ("Markets" for "Global Markets")
+        lines += ["", f"! {', '.join(empty)} returned no rows. Check each filter value the request named with "
+                  "`kit.py find` before anything else, and never report an empty result as a zero."]
+    for cell in [] if simple else record["cells"]:
         if cell.get("unchanged") and cell["ok"]:
             lines.append(f"\n[{cell['cell']}] {cell['title']}: unchanged since the last run; its queries' saved "
                          "results were reused (nothing sent).")
@@ -580,13 +620,13 @@ def report(record: dict, answer_file: str | None = None, how: str = "", charts: 
         counts = [(len(answer["tables"]), "table"), (charts, "chart")]
         tables = "".join(f" and {n} {what}{'s' * (n != 1)}" for n, what in counts if n)
         lines += ["\nANSWER: send the analyst the message between the lines below, exactly as written, then the "
-                  "next steps.", rule, "**[Workflow 4/5 · Answer]**", "", answer["text"], "",
+                  "next steps.", rule, f"**{session.mark(3)}**", "", answer["text"], *(_values(answer, folder) if folder else []), "",
                   f"The full answer{tables}, each step with its queries, and where each number comes from: {where}. "
                   + how, rule]
         if answer["bindings"]:
             lines += ["", "Numbers in the answer:", "", markdown_table([["{" + b["field"] + "}", b["value"]]
                                                                for b in answer["bindings"]], ["Field", "Value"])]
-        if answer["tables"]:
+        if answer["tables"] and not simple:
             lines += ["", "Answer tables:", "", markdown_table([[t, p] for t, p in answer["tables"].items()], ["Table", "File"])]
         if problems:
             lines += ["", f"Charts not drawn (the page was written without them; fix page.json, then the kit's "

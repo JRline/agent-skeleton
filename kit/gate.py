@@ -1,7 +1,7 @@
 """The analyst's yes, for every query the kit itself would send (docs/agent_kit.md §4).
 
 One rule for all of them, whoever wrote the SQL: nothing is sent until the analyst has seen the query in the chat and
-said yes. A command that needs a query (`profile`, `lookup`, `start --profile`, `check "SELECT ..."`) asks here with
+said yes. A command that needs a query (`profile`, `lookup`, `start --profile`, `query "SELECT ..."`) asks here with
 `need`. Without a yes the query is only noted and `Waits` is raised; the command then ends with `message`, which shows
 the exact SQL and stores it in `.kit/approval.json`. After the yes, `kit run --plan <code>` opens the gate for exactly
 those queries (`use`), runs the same command again, and closes it (`close`).
@@ -70,11 +70,11 @@ def message(state: Path, command: str, again: dict, why: str = "", notes: dict[s
     (private_folder(state) / PENDING).write_text(json.dumps(
         {"sha": sha(queries), "code": None if windowed else code, "queries": queries, "again": again, "at": time.time()}),
         encoding="utf-8")
-    stage = (session.load(state) or {}).get("stage") or 2
+    stage = (session.load(state) or {}).get("stage") or 1
     many = len(queries) > 1
     lines = ["", "", f"YES NEEDED: {len(queries)} quer{'ies wait' if many else 'y waits'}; nothing was sent. Send the analyst "
              "the message between the lines, exactly as written, and stop.", RULE,
-             f"**[Workflow {stage}/5 · {session.STAGES[stage]}]** " + (f"{why.strip().rstrip('.')}. " if why.strip() else "")
+             f"**{session.mark(stage)}** " + (f"{why.strip().rstrip('.')}. " if why.strip() else "")
              + f"I would send {'these queries' if many else 'this query'}:"]
     for i, (q, source) in enumerate(zip(queries, sources), 1):
         lines += ["", (f"{i}. " if many else "") + f"On `{source}`:", "```sql", q, "```", *notes.get(q, [])]

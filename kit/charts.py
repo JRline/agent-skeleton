@@ -35,12 +35,10 @@ def hint(tables: list[str]) -> str:
     """Said whenever a page has tables but no chart: the agent learns how to add one at the moment it matters,
     instead of drawing a chart itself from the result files (which it may not read)."""
     first = tables[0] if tables else "<an answer table's title>"
-    return ("No chart on the page. If one helps (values by category or over dates), or the analyst asked for it: "
-            f'write page.json beside the script, e.g. {{"charts": [{{"table": "{first}", "kind": "line", "x": '
-            '"as_of_date"}]} (kind: line for dates; bar or barh for categories, with "stacked": true for parts of a '
-            'whole; pie for shares of one positive total, at most 8 slices; "y": a number column or a list, default '
-            "all; at most 12 series), then the kit's `page` command redraws answer.html from this run without "
-            "running anything. Never draw a chart yourself.")
+    return ("No chart on the page. If the analyst asked for one, or it helps: write page.json beside the script, "
+            f'{{"charts": [{{"table": "{first}", "kind": "barh", "x": "<category or date column>", "y": "<number column>"}}]}}, '
+            'then run the kit\'s `page` command (no query). kind: line for dates; bar or barh for categories ("stacked": true for '
+            "parts of a whole); pie for shares of one total, at most 8. Never draw a chart yourself.")
 
 
 class ChartError(ValueError):

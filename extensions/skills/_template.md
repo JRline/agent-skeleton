@@ -8,8 +8,8 @@ Files starting with "_" are not loaded: copy this to extensions/skills/<name>.md
 skill (e.g. any input file). Datasets may come from different connectors: one run_sql per connector, then combine the
 DataFrames in a pandas cell.
 ## Steps
-1. A run_sql cell on my_dataset at the dates the request names, aggregated to the level asked; assign it to `base`.
-2. A pandas cell on `base`: the calculation, every number from the data.
+1. One query on my_dataset at the dates the request names, aggregated to the level asked; assign it to `base`.
+2. The calculation on `base` (in the same query, or in pandas), every number from the data.
 3. The answer() call, with the numbers as references to `base` and the result variables.
 ## Checks
 - What to verify before answering (the right dates, filters, level).

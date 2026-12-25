@@ -49,6 +49,11 @@ def record(state: Path, term: str, verdict: str, candidates: list[str], how: str
     (state / LOG).write_text(json.dumps(log, indent=1), encoding="utf-8")
 
 
+def words(state: Path) -> dict[str, dict]:
+    """Every word recorded, by its normalised form."""
+    return _log(state)
+
+
 def pending(state: Path) -> list[dict]:
     """The words recorded and not yet in a script that passed its check."""
     return [e for e in _log(state).values() if not e.get("claimed")]
@@ -314,7 +319,7 @@ def scan_problems(sql: str) -> list[str]:
                 if mine(agg) and col is not None and col.name.lower() == ds.date_column.lower():
                     problems.append(f"{type(agg).__name__.upper()}({col.name}) on {ds.name} scans the table for one "
                                     "date: use the first or latest date from the dataset's profile as a literal "
-                                    f"(`kit.py profile {ds.name}`, or `--profile` on `start`).")
+                                    f"(`kit.py profile {ds.name}`, or `start` again).")
     return problems
 
 
@@ -420,7 +425,7 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS, sizes: list | No
                 factors.append((col, len(split) or OTHER))
         if unsized:
             problems.append(f"{ds.name} grouped by {', '.join(unsized)}, which the kit has not sized: profile the "
-                            f"dataset first (`kit.py start \"<the same request>\" --profile`, or `kit.py profile "
+                            f"dataset first (`kit.py start \"<the same request>\"`, or `kit.py profile "
                             f"{ds.name}`: counts and dates from its small views, one approval, kept a day), or look "
                             "the level up, then aggregate higher or filter the block the question needs.")
             continue

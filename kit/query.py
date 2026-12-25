@@ -1,4 +1,4 @@
-"""One query the agent writes to look around: `kit check "SELECT ..."`, then `kit run --plan <code>` after the yes.
+"""One query the agent writes to look around: `kit query "SELECT ..."`, then `kit run --plan <code>` after the yes.
 
 The dataset files give the principles (what may be read, required filters, how not to double count), not everything the
 source holds. So while a request is vague, or a result needs explaining, the agent writes its own small query, in the
@@ -7,8 +7,8 @@ source's own SQL dialect, and it takes the same path as an analysis: checked her
 The check: one SELECT that parses in that dialect, on documented datasets of one source, with every required filter.
 What it cannot judge it says to the analyst (`notes`): amounts, a long or open date range, columns the dataset's file does
 not describe, functions the parser does not know. At most ROWS rows come back. The result is kept for a day in
-`.kit/queries/`; names seen in it count as known names (kit/settle.py). It is for looking, never an answer: numbers go
-through a script.
+`.kit/queries/`; names seen in it count as known names (kit/settle.py). It is for looking, never an answer: with
+`--answer "<title>"` the kit writes the query into a script instead, and the answer comes from there (kit/api.py `ask`).
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import time
 from datetime import date
 from pathlib import Path
 
+import sqlglot
 from sqlglot import exp
 
 from agent import connectors, datalake, dialects
@@ -58,11 +59,29 @@ def documented(ds) -> set[str]:
     return {c.lower() for c in filters.declared(ds)} | {t.lower() for t in re.findall(r"`(\w+)`", ds.body)}
 
 
-def notes(sql: str) -> list[str]:
-    """What the analyst should know before a yes: the things the kit can see but not judge."""
+def conditions(sql: str) -> list[str]:
+    """What the query selects, in lines the analyst can read without SQL: the conditions this query chose, then the ones the
+    dataset's file sets by default. Taken from the SQL that is sent, not from the agent's words."""
+    tree, dialect = datalake.parse(sql)
+    text = lambda node: node.sql(dialect=dialect or None).replace('"', "")
+    split = lambda node: list(node.flatten()) if isinstance(node, exp.And) else [node]
+    usual = set()
+    for ds in _datasets(tree):
+        if ds.defaults:
+            usual |= {text(c) for c in split(sqlglot.parse_one(f"SELECT 1 FROM t WHERE {ds.defaults}").args["where"].this)}
+    found = [text(c) for w in tree.find_all(exp.Where) for c in split(w.this)]
+    chosen = [c for c in dict.fromkeys(found) if c not in usual]
+    standard = [c for c in dict.fromkeys(found) if c in usual]
+    return ([f"- **Selects:** {'; '.join(chosen)}"] if chosen else []) + (
+        [f"- **Usual filters:** {'; '.join(standard)}"] if standard else [])
+
+
+def notes(sql: str, look: bool = True) -> list[str]:
+    """What the analyst should know before a yes: the things the kit can see but not judge. `look`: a query to look around
+    with, not the answer's own."""
     tree, _ = datalake.parse(sql)
     out, used = [], _datasets(tree)
-    if any(tree.find_all(exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Median, exp.Stddev, exp.Variance)):
+    if look and any(tree.find_all(exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Median, exp.Stddev, exp.Variance)):
         out.append("- It adds up or compares values, so it may show amounts. It is for looking, not an answer.")
     if tree.find(exp.Star) and any(isinstance(e, exp.Star) or isinstance(e, exp.Column) and isinstance(e.this, exp.Star)
                                    for s in tree.find_all(exp.Select) for e in s.expressions):
