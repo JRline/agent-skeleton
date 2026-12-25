@@ -3,7 +3,7 @@
 Charts are presentation, so they are not in the analysis script: an optional `page.json` beside the script lists
 them, each drawing one of the answer's tables (so every number a chart shows is one the script produced):
 
-    {"charts": [{"table": "Change by division", "kind": "barh", "y": "change", "title": "RWA change"}]}
+    {"charts": [{"table": "Change by store", "kind": "barh", "y": "change", "title": "Change in sales"}]}
 
 `kit page` (and `kit run`, at its end) reads it with `read_spec` and draws each chart with `svg`.
 

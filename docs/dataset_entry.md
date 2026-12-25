@@ -54,16 +54,47 @@ dates: <a small view of the dates loaded> by <column>, <column>   # e.g. by reso
 ### Measures and notes
 - Units, and the grain at which limits or targets are set (compare at that grain).
 - Anything not in the dataset (and where it is instead).
+### Columns
+- `<column>` (<type>): <what it holds>. Fixed: `<value>` (<meaning>), `<value>`
+- `<column>` (<type>): <what it holds>. Scan
+- `<column>` (<type>): <what it holds>. Scan, also filter on `<other column>`
+- `<column>` (<type>): <what it holds>
 ```
 
-`dimensions` are the columns whose values analysts name in their own words (divisions, products, desks, regions,
-approaches), each hierarchy top first. `kit.py lookup <dataset> <column> <words>` reads the distinct values of a
+## The column list
+
+The `### Columns` section comes last and names every column, one line each. The end of the line says where its values come from:
+
+| End of the line | Use it for | What the kit does |
+|---|---|---|
+| ``Fixed: `A` (meaning), `B` `` | a column with few values that rarely change | Checks a name against this list with no query, and refuses any other value. List **every** value, spelled exactly as in the data |
+| `Scan` | a column with many values, or values that change (names, keys, dates) | Knows that the values must be read from the data. The agent writes that query itself, in the source's SQL. The check refuses it unless every `required_filters` column has a value, and it is sent after the analyst's yes |
+| ``Scan, also filter on `x` `` | a Scan column that is still too large within the required filters | The same, and the query must filter on `x` too |
+| nothing | amounts, technical keys | Never lists its values. They can still be summed, counted or shown in an answer |
+
+- **A column that is not in the list is not refused.** The list says which columns to use first. When a query uses another one, the message
+  the analyst approves says so, names the closest listed column, and says that the kit has not checked its values. The
+  required filters and the yes still hold.
+- A name found by a scan counts only for the filter values it was read under. Read for one year, it is refused in a query on
+  another year until it is listed again there. Dates are the exception: a name read on one date holds for another.
+- `(or GROUP BY)` on a required filter does not hold for a scan: it needs a value, unless that column is the one being listed.
+- A dimension with a `dictionary` view is still read from that small view (`kit profile`, `kit lookup`), also when it is marked `Scan`.
+- When a new value appears in the data, add it to the `Fixed` list. Until then the kit refuses it and says so.
+- The type is free text (`text`, `number`, `date`). A date stored in another form than YYYY-MM-DD names it: `(date YYYYMMDD)`,
+  `(date DD/MM/YYYY)`.
+- A line may wrap. `kit status` lists every mistake with its line number: a `Fixed` with no value in backticks, a list that ends in
+  "...", a column listed twice, a filter column or dimension that is missing, a default filter that is not a Fixed value. The
+  rest of the file still works.
+- With a column list, names come only from the list, the front matter, the glossaries and the data. A file without one works as
+  before: the kit then takes the words in backticks beside a column's name as its values, which is a guess. Add the list.
+
+`dimensions` are the columns whose values analysts name in their own words, each hierarchy top first. `kit.py lookup <dataset> <column> <words>` reads the distinct values of a
 column's path (e.g. `division, business_line, product`) with the default filters, so the agent can settle a name
 before writing the analysis. On a large dataset set `dictionary` to a dimension view with the same columns (and
 its own dataset file): the lookup reads that instead of the fact table. `kit.py find` and the connector's
 `glossary.md` cover the names that are documented; `lookup` covers the rest. `kit check` uses the lookups to
 size each query (whole-table pulls at full granularity are refused) and accepts a dimension filter only on a value
-it has seen, so list the small levels' values in the documentation with backticks on the column's line.
+it has seen, so mark the small levels `Fixed` in the column list.
 
 **Linked detail views.** When a detail dataset (e.g. by counterparty) breaks down a summary one, give it a
 `### Linked to <summary>` section: the shared key columns, the summary's filters under which the two sum to the same
@@ -77,7 +108,7 @@ not `<>` or NOT, not one branch of an OR. If a `dictionary` or `dates` view must
 example), give that view's own file `required_filters` and `default_filters`: the kit reads it without `--where`.
 
 **What `kit start` prints.** Only the `###` sections whose heading contains "grain", "filter" or "measure", with the front matter
-(filters, defaults, dimensions). It names the other sections, and the agent opens them with `kit describe <dataset>` when it
+(filters, defaults, dimensions) and the column list, one short line per column (names only above 40 columns). It names the other sections, and the agent opens them with `kit describe <dataset>` when it
 needs them. So put every rule that keeps a number right under one of those headings. A file under 1,500 characters, or one
 with none of these headings, is printed whole.
 

@@ -29,8 +29,14 @@ def _same(a: str, b: str) -> bool:
     return names.norm(a) == names.norm(b)
 
 
+def _column_words(ds) -> set[str]:
+    """The words in the names of the columns an analyst may break down or filter by."""
+    listed = [c.name for c in ds.columns.values() if c.kind and not c.is_date]
+    return {t for c in [*sum(ds.dimensions, []), *listed] for t in names._words(c.replace("_", " "))}
+
+
 def _columns_named(request: str) -> list[str]:
-    """Datasets whose dimension columns the request names (a counterparty column, say):
+    """Datasets whose dimension columns the request names:
     a breakdown the request asks for brings in the dataset that has it, even when no value names it. Small views
     (a dictionary or dates view) are left out: they serve their dataset."""
     known = connectors.datasets()
@@ -40,9 +46,8 @@ def _columns_named(request: str) -> list[str]:
     for name, ds in known.items():
         if name in views:
             continue
-        cols = {t for levels in ds.dimensions for c in levels for t in names._words(c.replace("_", " "))}
-        own = cols - {t for other, o in known.items() if other != name and other not in views
-                      for levels in o.dimensions for c in levels for t in names._words(c.replace("_", " "))}
+        cols = _column_words(ds)
+        own = cols - {t for other, o in known.items() if other != name and other not in views for t in _column_words(o)}
         if words & own:                                      # a column word only this dataset has
             out.append(name)
     return out
@@ -50,7 +55,7 @@ def _columns_named(request: str) -> list[str]:
 
 def _datasets(skill, results: list[dict], request: str = "") -> list[str]:
     """The datasets this request uses, among the skill's when it names some: the fewest that hold all the request's names
-    ("RWA" alone is in many), plus any dataset whose own columns the request names."""
+    (one word alone may be in many), plus any dataset whose own columns the request names."""
     known = connectors.datasets()
     extra = _columns_named(request) if request else []
     mine = [d for d in (skill.datasets if skill else []) if d in known]
@@ -70,7 +75,7 @@ def _datasets(skill, results: list[dict], request: str = "") -> list[str]:
 
 
 def _block(r: dict, state: Path) -> None:
-    """A word that is exactly the name of a node holding several members (a business line of two products) means all of
+    """A word that is exactly the name of a node holding several members (a group of two) means all of
     them. Not a question to ask first: the message the analyst says yes to states it, so they can narrow it there."""
     if r["verdict"] != "USE" or not r["hits"] or "." not in r["hits"][0]["where"]:
         return
@@ -81,7 +86,7 @@ def _block(r: dict, state: Path) -> None:
     full = next((h for h in (ds.dimensions if ds else []) if column in h), [])
     if frame is None or not levels or len(full) <= len(levels):
         return
-    if any(column in group for group in ds.required):   # a measure selector (resource): chosen, never narrowed
+    if any(column in group for group in ds.required):   # a measure selector (which of several amounts): chosen, never narrowed
         return
     child = full[len(levels)]
     members = sorted(set(frame.loc[frame[column] == r["hits"][0]["name"], child]))
@@ -90,7 +95,7 @@ def _block(r: dict, state: Path) -> None:
 
 
 def _holds(hit: dict, state: Path) -> str:
-    """For a candidate that is a node in a cached dictionary: how many members it holds (", a block of 2 product")."""
+    """For a candidate that is a node in a cached dictionary: how many members it holds (", a block of 2 <members>")."""
     if "." not in hit["where"]:
         return ""
     dataset, column = hit["where"].split(".", 1)
@@ -110,7 +115,7 @@ def _names(results: list[dict], used: list[str], state: Path | None = None) -> l
     for r in results:
         mine = [h for h in r["hits"] if h["where"].split(".")[0] in used or h["where"].startswith("glossary")
                 or "." in h["where"]]          # a value in any cached dictionary is real; another dataset's prose is not
-        hits = mine if used and mine else r["hits"]
+        hits = names.distinct(mine if used and mine else r["hits"])
         if r.get("block"):
             b = r["block"]
             shown = ", ".join(b["members"][:8]) + (f" (+{len(b['members']) - 8} more)" if len(b["members"]) > 8 else "")
@@ -140,7 +145,7 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
     if profile and (terms or used):    # read the profiles (and small dictionaries) first: the names use them
         known = connectors.datasets()
         words = {}            # dataset -> the request's words pointing at it, each worth 1/(datasets it points at):
-        for r in results:     # "VaR" (one dataset) outweighs "RWA" (three)
+        for r in results:     # a word only one dataset has outweighs one that three have
             hit = {h["where"].split(".")[0] for h in r["hits"]} & set(known)
             for d in hit:
                 words[d] = words.get(d, 0) + 1 / len(hit)
@@ -156,18 +161,25 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
     for r in results:                  # matches in this request's datasets (and glossaries) first
         r["hits"] = sorted(r["hits"], key=lambda h: (h["where"].split(".")[0] not in used
                                                      and not h["where"].startswith("glossary"), "." not in h["where"]))
+        here = [h for h in r["hits"] if h["how"] == "exact" and "." in h["where"] and h["where"].split(".")[0] in used]
+        if r["verdict"] == "ASK" and len({h["where"] for h in here}) == 1 and not any(
+                h["how"] == "glossary" for h in r["hits"]):
+            r["verdict"], r["hits"] = "USE", here          # also a value of another dataset, which this request does not use
         _block(r, state)
         if r["verdict"] == "NOT FOUND":
             r["near"] = near.nearest(r["term"], workspace)
             r["nearest"] = [h["name"] for h in r["near"]] or r["nearest"]
         b = r.get("block")
         log(r["term"], r["verdict"], [f"{b['column']} = {b['value']}, all {len(b['members'])} {b['child']} values"] if b
-            else [h["name"] for h in r["hits"]] or r["nearest"],
+            else [h["name"] for h in names.distinct(r["hits"])] or r["nearest"],
             r["hits"][0]["how"] if r["hits"] else "")
     out = ["## Data", ""]
     if docs:
         for name in used[:DATASETS_SHOWN]:
             out += [connectors.dataset_doc(name, short=True), ""]
+        if any(connectors.datasets()[d].columns for d in used[:DATASETS_SHOWN]):
+            out += ["Use the listed columns first. Another column is allowed when none fits: the message for the analyst says that "
+                    "it is not in the list.", ""]
         rest = [d for d in sorted(connectors.datasets()) if d not in used[:DATASETS_SHOWN]]
         if rest:
             known = connectors.datasets()
@@ -176,6 +188,9 @@ def meaning(request: str, extra_names: list[str], lookups: list[str], skill, wor
                 f"- {d}: {known[d].description}" for d in rest if d not in views]
     out += ["", "Names in the request:",
             *(_names(results, used, state) or ["(none: pass names with --names if the request has any)"])]
+    if loose := _brief.unplaced(request, terms, workspace):
+        out += ["", f"WORDS THE KIT DOES NOT KNOW: {', '.join(loose)}. If one is a name, a group or a measure, it is not settled: "
+                "ask about it with the other open points, never leave it out silently. Everyday words need nothing."]
     for name in used[:DATASETS_SHOWN]:                  # the shape of the data: read with --profile, then kept
         try:
             prof = _profile.read(name, state) if profile else _profile.cached(state, name)
@@ -214,7 +229,7 @@ def next_part(skill, command: str, open_words: list[str]) -> list[str]:
            "open (a name, the date or period, the measure). Nothing open: ask nothing and go on.",
            f"2. One query answers it: `{command} query \"SELECT ...\" --answer \"<title, with the unit>\""
            + ("" if not open_words else f" --name \"{open_words[0]} = <the analyst's choice>\"") + "`. The kit writes the answer.",
-           "3. Only for a question in two parts (which line, then which products drove it), several sources or an input "
+           "3. Only for a question in two parts (which group changed most, then what is behind it), several sources or an input "
            f"file: `{command} new \"<short title>\"` writes a script."]
     if skill:
         out.append(f"A skill may help with the method: {skill.name}, {skill.description} (`{command} describe {skill.name}`)")

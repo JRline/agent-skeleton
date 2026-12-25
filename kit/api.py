@@ -17,7 +17,7 @@ from agent import config, connectors, datalake
 from agent.skills import get_skill, list_skills, render_skill
 
 from . import private_folder
-from . import approval, brief as _brief, broker, gate, lookup as _lookup, names, near, pages, query, runner, settle, \
+from . import approval, brief as _brief, broker, gate, lookup as _lookup, names, near, pages, query, runner, scan, settle, \
     session as _session, standalone, start as _start, status as _status
 
 
@@ -144,7 +144,7 @@ def scaffold(title: str, request: str = "", names_lines: list[str] | None = None
     doc = "\n".join(head).replace("\\", "\\\\").replace('"""', "\'\'\'")
     return "\n\n".join(['"""' + doc + '\n"""',
                         "# %% Setup (written by the kit; do not edit)\n" + standalone_note() +
-                        "from kit.script import run_sql, read_input, answer",
+                        "from kit.script import run_sql, sql_list, read_input, answer",
                         "# %% Step 1: Load the data\n# rows = run_sql(\"\"\"SELECT ...\"\"\", source=\"...\")",
                         '# %% Answer\n# answer("""... {variable} ...""", tables={"Title": table})']) + "\n"
 
@@ -227,7 +227,11 @@ def _script_message(text: str, steps: list[dict], reused: dict[str, int], limit:
         if s["literal"]:
             out += query.conditions(sql) + [n for n in query.notes(sql, look=False) if n]
         else:
-            out.append("Each `{...}` is a value (a number, a date or a name) filled in from an earlier step.")
+            if "{sql_list(" in sql:
+                out.append("`{sql_list(...)}` is the whole list of values from an earlier step, in this one query.")
+            if re.search(r"\{(?!sql_list\()", sql):
+                out.append("Each `{...}` is a value (a number, a date or a name) filled in from an earlier step.")
+            out += query.unlisted(runner.parsable(sql))
     if not new:
         out += ["", "It sends no new query."]
     if reused:
@@ -400,7 +404,7 @@ def find(terms: list[str]) -> str:
     for r in results:
         if r["verdict"] == "NOT FOUND" and asked and names.norm(r["term"]) not in asked:
             continue            # the agent's own other word for a vague name: not the analyst's, so nothing to settle
-        _note(r["term"], r["verdict"], [h["name"] for h in r["hits"]] or r["nearest"],
+        _note(r["term"], r["verdict"], [h["name"] for h in names.distinct(r["hits"])] or r["nearest"],
               r["hits"][0]["how"] if r["hits"] else "")
     text = names.report(results, runner.markdown_table)
     vague = [r["term"] for r in results if r["verdict"] != "USE"]
@@ -421,10 +425,13 @@ def lookup(dataset: str, column: str, terms: list[str], refresh: bool = False, u
     if under:
         level, sep, value = under.partition("=")
         if not sep or not value.strip():
-            raise ValueError(f"--under {under!r}: write <level>=<value>, e.g. division=<a division>.")
+            raise ValueError(f"--under {under!r}: write <level>=<value>, a level above this column.")
         node = (level.strip(), value.strip())
-    show = lambda *_: _lookup.report(dataset, column, terms, state_dir(), runner.markdown_table, refresh, node, log=_note,
-                                     where=where)
+    def show(*_):
+        try:
+            return _lookup.report(dataset, column, terms, state_dir(), runner.markdown_table, refresh, node, log=_note, where=where)
+        except scan.Look as e:
+            return str(e)
     return _asking("lookup", show, [dataset, column, terms, refresh, under, where],
                    f"To see which names {dataset}.{column} holds")
 
@@ -464,7 +471,7 @@ def propose(sql: str, why: str = "") -> dict:
     analyst for a yes. Sends nothing; the same query answered today prints its saved result instead."""
     gate.asked.clear()
     sql = query.clean(sql)
-    found = query.problem(sql, state_dir())
+    found = query.problem(sql, state_dir(), look=True)
     if found:
         return {"ok": False, "report": f"CHECK FAILED: this query. Nothing was sent.\n  ! {found}\nFix it and check again."}
     try:
@@ -477,6 +484,7 @@ def _waiting(text: str, again: dict, why: str = "", notes: dict | None = None) -
     """A command's text, with the queries it still needs a yes for at the end."""
     if not gate.asked:
         return text
+    notes = notes or {q: query.unlisted(q) for q in gate.asked}
     try:
         return text + gate.message(state_dir(), COMMAND, again, why, notes)
     except ValueError as e:

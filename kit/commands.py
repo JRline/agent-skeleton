@@ -72,6 +72,8 @@ SCRIPT_RULES = '''RULES FOR THE SCRIPT:
   last cell, `# %% Answer`, holds only answer(...). Replace each `?` in the Names lines with the analyst's choice.
 - Data: only run_sql("SELECT ...", source="<source>") and read_input("<file>"). Write the SQL inside the call. In an f-string
   a {value} is a number, a date or a name. One query reads one source: combine sources in pandas.
+- A list of values (names an earlier step found, several dates) goes into ONE query: `<column> IN ({sql_list(values)})`, with
+  <column> in the SELECT and the GROUP BY. Never one query per value: run_sql in a loop or a function is refused.
 - Every SELECT, subqueries too, has the dataset's required filters, exact names (never LIKE), dates as literals (never
   MIN/MAX of the date column), and a GROUP BY at the level the question needs. Over 50,000 rows only when the analyst asked:
   the docstring line `Large extract: up to N rows (<their reason>)`.
@@ -79,17 +81,23 @@ SCRIPT_RULES = '''RULES FOR THE SCRIPT:
 - answer("text with {variable:,.0f} fields", tables={"Title": dataframe}): a plain string, never an f-string. Every figure in the text
   is a field, computed in a Step cell.
 - When a result decides the next step, write only the steps so far and run them: later runs reuse their saved results.
-EXAMPLE (one step and the answer):
-# %% Step 1: Change by business line
+EXAMPLE (each <...> stands for a name from the data specification or the analyst's request, never to be copied as it is):
+# %% Step 1: Change by <group>
 import pandas as pd
-rows = run_sql("""SELECT business_line, as_of_date, SUM(amount) AS rwa FROM <dataset>
-WHERE <every required filter> AND division = 'Global Markets' AND as_of_date IN ('2025-12-30', '2026-03-26')
-GROUP BY business_line, as_of_date""", source="<source>")
-table = rows.pivot(index="business_line", columns="as_of_date", values="rwa").fillna(0).reset_index()
-table["change"] = table["2026-03-26"] - table["2025-12-30"]
+rows = run_sql("""SELECT <group column>, <date column>, SUM(<amount column>) AS total FROM <dataset>
+WHERE <every required filter> AND <date column> IN ('<first date>', '<last date>')
+GROUP BY <group column>, <date column>""", source="<source>")
+table = rows.pivot(index="<group column>", columns="<date column>", values="total").fillna(0).reset_index()
+table["change"] = table["<last date>"] - table["<first date>"]
 table = table.sort_values("change", key=abs, ascending=False)
 top, total = table.iloc[0], table["change"].sum()
 
+# %% Step 2: The items behind the largest changes
+biggest = table.head(5)["<group column>"]
+items = run_sql(f"""SELECT <group column>, <item column>, SUM(<amount column>) AS total FROM <dataset>
+WHERE <every required filter> AND <date column> = '<last date>' AND <group column> IN ({sql_list(biggest)})
+GROUP BY <group column>, <item column>""", source="<source>")
+
 # %% Answer
-answer("""RWA changed by {total:,.0f} (JPY m), most in {top.business_line} ({top.change:,.0f}).""",
-       tables={"Change by business line": table})'''
+answer("""<Measure> changed by {total:,.0f} (<unit>), most in {top.<group column>} ({top.change:,.0f}).""",
+       tables={"Change by <group>": table, "Items": items})'''

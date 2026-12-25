@@ -17,6 +17,8 @@ import sqlglot
 from sqlglot import exp
 
 from agent import connectors, dialects
+from agent.connectors import FIXED
+from agent.connectors.columns import date_form
 
 
 class NeedsFilter(ValueError):
@@ -34,16 +36,20 @@ def plain(column: str) -> str:
 
 
 def declared(ds) -> list[str]:
-    """The columns the dataset's file declares as names, filters or dates: the ones `--where` may filter on."""
+    """The columns the dataset's file declares as names, filters or dates, and those its list marks Fixed or Scan: the ones
+    `--where` may filter on."""
     cols = [c for levels in ds.dimensions for c in levels] + [c for g in ds.required for c in g if c != "GROUP BY"]
-    return list(dict.fromkeys(cols + [c for c in (ds.partition_column, ds.date_column) if c]))
+    cols += [c for c in (ds.partition_column, ds.date_column) if c] + [c.name for c in ds.columns.values() if c.kind]
+    return list({c.lower(): c for c in reversed(cols)}.values())[::-1]
 
 
-def day(text: str) -> date:
+def day(text: str, ds=None) -> date:
+    """A date as the dataset writes it: its column list may name another form than YYYY-MM-DD."""
     try:
-        return date.fromisoformat(text.strip())
+        return ds.day(text) if ds else date.fromisoformat(text.strip())
     except ValueError:
-        raise ValueError(f"{text!r} is not a date: write YYYY-MM-DD.") from None
+        form = date_form(ds.column(ds.date_column)) if ds else ""
+        raise ValueError(f"{text!r} is not a date: write {form or 'YYYY-MM-DD'}.") from None
 
 
 def conditions(ds, where: list[str] | None) -> tuple[dict[str, str], int | None]:
@@ -55,6 +61,8 @@ def conditions(ds, where: list[str] | None) -> tuple[dict[str, str], int | None]
         column = next((c for c in declared(ds) if c.lower() == name.lower()), None)
         if not sep or not value or "\\" in value:
             raise ValueError(f"--where {item!r}: write <column>=<value>, or <date column>=<first>..<last>.")
+        if column is None and ds.columns:           # the list recommends columns: another one is pointed out in the message
+            column = name
         if column is None:
             raise ValueError(f"--where {item!r}: filter on a column the dataset's file declares: {', '.join(declared(ds))}.")
         given.setdefault(plain(column), []).append(value)
@@ -63,11 +71,15 @@ def conditions(ds, where: list[str] | None) -> tuple[dict[str, str], int | None]
         if column == ds.date_column:
             first, _, last = values[0].partition("..")
             if len(values) == 1 and last:
-                a, b = day(first), day(last)
-                out[column], days = f"{column} BETWEEN '{a}' AND '{b}'", (b - a).days + 1
+                a, b = day(first, ds), day(last, ds)
+                out[column], days = f"{column} BETWEEN '{first.strip()}' AND '{last.strip()}'", (b - a).days + 1
                 continue
-            values = [str(day(v)) for v in values]
+            for v in values:
+                day(v, ds)
             days = len(values)
+        marked = ds.column(column)
+        if marked and marked.kind == FIXED and (wrong := [v for v in values if v not in marked.values]):
+            raise ValueError(f"--where {column}={wrong[0]}: the data specification lists only {', '.join(marked.values)}.")
         quoted = ", ".join("'" + v.replace("'", "''") + "'" for v in values)
         out[column] = f"{column} = {quoted}" if len(values) == 1 else f"{column} IN ({quoted})"
     return out, days
@@ -114,13 +126,22 @@ def known(ds, columns: list[str], state: Path) -> dict[str, list[str]]:
     from . import profile
     out, frame, prof = {}, profile.dictionary(state, ds.name), profile.cached(state, ds.name) or {}
     for c in columns:
-        if frame is not None and c in frame.columns:
+        if (marked := ds.column(c)) and marked.kind == FIXED:
+            out[c] = list(marked.values)
+        elif frame is not None and c in frame.columns:
             out[c] = sorted(v for v in frame[c].unique() if v)
         elif found := sorted({r[c] for r in prof.get("dates", []) if r.get(c)}):
             out[c] = found
         elif c == ds.date_column and prof.get("dates"):
-            out[c] = [max(r["latest_date"] for r in prof["dates"])]
+            out[c] = [_latest(ds, [r["latest_date"] for r in prof["dates"]])]
     return out
+
+
+def _latest(ds, dates: list[str]) -> str:
+    try:
+        return max(dates, key=ds.day)
+    except ValueError:                       # not in the form the file says: as text, as before
+        return max(dates)
 
 
 def explain(error: NeedsFilter, ds, state: Path) -> NeedsFilter:

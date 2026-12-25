@@ -1,6 +1,6 @@
 """Loose matching for `kit find`: the names closest to a word nobody is sure of, from what is already saved here.
 
-`find` settles a name the analyst is sure of. For "the hedge fund book, or something like it", this module looks more
+`find` settles a name the analyst is sure of. For "the <something> team, or a name like it", this module looks more
 loosely (another ending, a slip, one shared word) through the dictionaries saved by today's profile, the results of
 queries the analyst approved, and the glossaries; when nothing is close it lists what each level holds. It sends no query.
 To look further, the agent writes one itself: `kit query "SELECT ..."` (kit/query.py). Finding settles nothing: the
@@ -19,15 +19,19 @@ from . import names, profile, query
 
 SHOWN = 12                  # matches per word
 LEVEL_SHOWN = 40            # names per level when the dictionary itself is listed
-GENERIC = {"book", "desk", "portfolio", "business", "line", "product", "division", "unit", "team", "area", "group",
-           "name", "code", "type", "data", "total", "something", "like", "any", "all", "other"}
+EVERYDAY = {"data", "group", "something", "like", "any", "all", "other"}
+
+
+def _generic() -> set[str]:
+    """Words that say what kind of thing is meant, not which one: everyday ones, and those the columns are called by."""
+    return EVERYDAY | names.STRUCTURE | {w for k in names.kinds() for w in names._words(k)}
 
 
 def _shared(term: str, name: str) -> list[str]:
     """The term's words that also appear in the name, allowing for another ending or a slip ("finance", "financing")."""
-    theirs, out = names._words(name), []
+    theirs, out, generic = names._words(name), [], _generic()
     for t in names._words(term):
-        if t in GENERIC or t in names.SKIP or len(t) < 2:
+        if t in generic or t in names.SKIP or len(t) < 2:
             continue
         for n in theirs:
             stem = len(os.path.commonprefix([t, n]))
@@ -46,7 +50,7 @@ def closeness(term: str, name: names.Name) -> tuple[int, str] | None:
     if name.alias:
         return None
     t = names.norm(term).replace(" ", "")
-    if (len(t) >= 3 or re.search(r"\d", t)) and t in names.norm(name.text).replace(" ", "") and t not in GENERIC:
+    if (len(t) >= 3 or re.search(r"\d", t)) and t in names.norm(name.text).replace(" ", "") and t not in _generic():
         return len(names.HOW), "part of the name"
     shared = _shared(term, name.text)
     return (len(names.HOW) + 5 - min(len(shared), 5), "shares " + ", ".join(shared)) if shared else None
@@ -66,7 +70,7 @@ def nearest(term: str, workspace: Path, n: int = 5) -> list[dict]:
 def browse(terms: list[str], state: Path, workspace: Path, table) -> str:
     """Each word's possible names, and what the saved dictionaries hold when one has no match."""
     pool = names.glossaries(workspace) + names.cached_dictionaries(workspace) + [
-        names.Name(v, f"{d}.{c}", "") for d, c, values in query.saved_names(state) for v in values]
+        names.Name(v, f"{d}.{c}", "") for d, c, values, _ in query.saved_names(state) for v in values]
     lines, missed = ["## Close names (saved dictionaries, approved queries and glossaries; nothing was read)"], []
     for term in terms:
         hits = {}
@@ -94,5 +98,5 @@ def browse(terms: list[str], state: Path, workspace: Path, table) -> str:
 
 
 LOOK = ("Still vague? Try other words for the same thing, or look in the source: write one small query in its own SQL "
-        "dialect and propose it with `kit.py check \"SELECT ...\" --why \"<reason>\"`. Then show the analyst the likely "
+        "dialect and propose it with `kit.py query \"SELECT ...\" --why \"<reason>\"`. Then show the analyst the likely "
         "names as numbered choices, each with where it sits. Never choose for them.")

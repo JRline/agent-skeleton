@@ -1,11 +1,11 @@
 """`kit find`: what the analyst's words mean in the data, from the documentation only (no data is read).
 
-Analysts name things their own way ("Markets", "CIB", "Europe", "IRB", "flash") and sometimes name things the data
+Analysts name things their own way (a short form, initials, an old name) and sometimes name things the data
 does not have at all. A model that meets an unknown name tends to put it straight into a filter (0 rows) or guess a
-mapping. So every name of an entity, division, product, region, measure or period is looked up here first:
+mapping. So every name in a request is looked up here first:
 
 - glossaries: each connector's `glossary.md` (kept by the kit's administrator) and the workspace's `glossary.md`
-  (meanings the analyst confirmed), lines like `- Markets, GM: division = Global Markets`;
+  (meanings the analyst confirmed), lines like `- <word>, <other word>: <column> = <value>`;
 - the datasets' documentation (`describe`): dataset and column names, documented values and hierarchy members.
 
 Each term gets ranked candidates (glossary, exact, initials, word, close spelling) and a verdict: USE (one sure
@@ -34,7 +34,7 @@ class Name:
     where: str          # dataset, or the glossary it came from
     context: str        # the documentation line, for the agent to read
     alias: str = ""     # for a glossary line: the alias that matched
-    exact_only: bool = False   # a code ("CIB-CL-RF"): only its exact spelling matches, never a word inside it
+    exact_only: bool = False   # a code ("AB-12-X"): only its exact spelling matches, never a word inside it
 
 
 def _script(ch: str) -> str:
@@ -64,7 +64,7 @@ def norm(text: str) -> str:
 
 def _words(text: str) -> list[str]:
     return [w[:-3] + "y" if len(w) > 4 and w.endswith("ies") else w[:-1] if len(w) > 3 and w.endswith("s") else w
-            for w in norm(text).split()]          # Markets ~ Market, counterparties ~ counterparty
+            for w in norm(text).split()]          # stores ~ store, categories ~ category
 
 
 def read_glossary(path: Path, where: str) -> list[Name]:
@@ -81,12 +81,36 @@ def read_glossary(path: Path, where: str) -> list[Name]:
     return out
 
 
+# Words a column's name has beside the thing it is about: how databases are built, not what one dataset is about.
+STRUCTURE = {"name", "names", "id", "ids", "code", "key", "type", "no", "num", "number", "flag", "desc", "description", "text",
+             "total", "level", "value", "date", "day", "month", "quarter", "year", "period", "time", "short", "long", "full"}
+
+
+def kinds() -> set[str]:
+    """The nouns an analyst may put a name in front of ("the <name> <kind>"), from the columns the dataset files declare:
+    `store_name` gives "store", `delivery_route` gives "route". Never a list of words kept here."""
+    out = set()
+    for ds in connectors.datasets().values():
+        columns = [c for levels in ds.dimensions for c in levels]
+        columns += [c.name for c in ds.columns.values() if c.kind and not c.is_date]
+        for column in columns:
+            words = [w for w in norm(column).split() if w not in STRUCTURE]
+            out |= set(words[-1:])
+    return out
+
+
 def documented() -> list[Name]:
-    """Every name the documentation uses: dataset and column names, backticked values, and the short phrases of
-    each line (hierarchy members such as "Global Markets" are written as lists, not as code)."""
+    """Every name the documentation uses. A dataset with a column list: its columns and their Fixed values. One without:
+    dataset and column names, backticked values, and the short phrases of each line (hierarchy members are often written
+    as lists, not as code)."""
     out = []
     for name, ds in connectors.datasets().items():
         out.append(Name(name, name, ds.description))
+        for c in ds.columns.values():
+            out.append(Name(c.name, name, c.meaning or c.line()))
+            out += [Name(v, f"{name}.{c.name}", why or c.meaning, exact_only=_is_code(v)) for v, why in c.values.items()]
+        if ds.columns:
+            continue
         for line in ds.doc().splitlines():
             if line.startswith("## "):                 # the doc's own header (dataset and connector names)
                 continue
@@ -98,7 +122,7 @@ def documented() -> list[Name]:
             for part in re.split(r"[,;()\[\]>:=`]|\s-\s|\.\s|\bx\b|\be\.g\.|\bi\.e\.", line):
                 part = part.strip(" .'\"")
                 if 1 < len(part) <= 50 and len(part.split()) <= 6 and (part[0].isupper() or re.search(r"[\d_]", part)):
-                    phrases.add(part)        # prose fragments count only when they look like names ("Hong Kong")
+                    phrases.add(part)        # prose fragments count only when they look like names
             out += [Name(p, name, context) for p in phrases]
     return out
 
@@ -110,8 +134,13 @@ def glossary_files(workspace: Path | None) -> list[tuple[str, Path]]:
     return [(where, path) for where, path in files if path.is_file()]
 
 
+def _is_code(value: str) -> bool:
+    """A key such as AB-12, not a name in words: only its exact spelling matches."""
+    return " " not in value and bool(re.search(r"[\d_-]", value))
+
+
 def cached_dictionaries(workspace: Path | None) -> list[Name]:
-    """Every value of every data dictionary today's profiles cached (kit/profile.py), as names: a business line in
+    """Every value of every data dictionary today's profiles cached (kit/profile.py), as names: each in
     <dataset>.<column>, with its path. A word is then checked against the data itself, with no query. Codes (with a
     digit or a dash, no space) match only exactly."""
     if workspace is None:
@@ -128,8 +157,7 @@ def cached_dictionaries(workspace: Path | None) -> list[Name]:
                 for path in frame[cols[: i + 1]].drop_duplicates().itertuples(index=False):
                     value = path[-1]
                     if value:
-                        code = " " not in value and bool(re.search(r"[\d_-]", value))
-                        out.append(Name(value, f"{name}.{col}", " > ".join(path), exact_only=code))
+                        out.append(Name(value, f"{name}.{col}", " > ".join(path), exact_only=_is_code(value)))
     return out
 
 
@@ -178,10 +206,10 @@ def find(terms: list[str], workspace: Path | None = None) -> list[dict]:
         hits.sort(key=lambda h: (HOW.index(h["how"]), len(h["name"].split())))    # then the shortest names
         sure = [h for h in hits if h["how"] in SURE]
         glossed = [h for h in hits if h["how"] == "glossary"]       # a curated meaning settles the word, even when
-        if glossed and len({norm(h["name"]) for h in glossed}) == 1:    # the documentation also uses it ("CLOSED")
+        if glossed and len({norm(h["name"]) for h in glossed}) == 1:    # the documentation also uses it
             sure = glossed
         best = sure or hits
-        places = {h["where"] for h in sure if "." in h["where"]}   # the same value in two dictionaries: ask which
+        places = {h["where"].split(".", 1)[1] for h in sure if "." in h["where"]}   # a value of two different columns: ask
         if sure and len({norm(h["name"]) for h in sure}) == 1 and len(places) <= 1:
             verdict = "USE"
         elif hits:
@@ -208,10 +236,18 @@ def _nearest(term: str, names: list[Name], n: int = 3) -> list[str]:
     return out
 
 
+def distinct(hits: list[dict]) -> list[dict]:
+    """The candidates to choose from: the same value of the same column in two datasets is one choice."""
+    out = {}
+    for h in hits:
+        out.setdefault((norm(h["name"]), h["where"].split(".", 1)[-1] if "." in h["where"] else h["where"]), h)
+    return list(out.values())
+
+
 def report(results: list[dict], table) -> str:
     """What the agent reads: one table per term and what to do about it."""
     lines = []
-    for r in results:
+    for r in ({**r, "hits": distinct(r["hits"])} for r in results):
         lines.append(f"\n### {r['term']}: {r['verdict']}")
         if r["hits"]:
             lines += ["", table([[h["name"], h["where"], h["how"], h["context"]] for h in r["hits"]],
@@ -244,5 +280,5 @@ EXPLORE = (
 # The one order for settling a name, printed wherever a name is still open. Without it a model that meets an
 # unknown name searches the workspace's files (old runs, inputs, notes), where any match is a guess, not the data.
 SETTLE_ORDER = (
-    "A member of a dimension that no saved dictionary holds (a product, book, desk, region): `kit.py lookup <dataset> <column> "
+    "A name that no saved dictionary holds: `kit.py lookup <dataset> <column> "
     "\"<word>\"` first. Then ask the analyst about all of them in one message, with the candidates as numbered choices. " + EXPLORE)

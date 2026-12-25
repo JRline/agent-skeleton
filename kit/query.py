@@ -12,18 +12,19 @@ not describe, functions the parser does not know. At most ROWS rows come back. T
 """
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import time
-from datetime import date
 from pathlib import Path
 
 import sqlglot
 from sqlglot import exp
 
 from agent import connectors, datalake, dialects
+from agent.connectors import SCAN
 
-from . import filters, gate, private_folder, runner
+from . import filters, gate, private_folder, runner, scan
 
 ROWS = 5_000                # rows one query may bring back
 SHOWN = 50                  # rows printed
@@ -35,14 +36,16 @@ def clean(sql: str) -> str:
     return sql.strip().rstrip(";").strip()
 
 
-def problem(sql: str, state: Path) -> str | None:
-    """Why this query cannot be proposed, with the values a missing required filter could have."""
-    found = datalake.static_problem(sql)
+def problem(sql: str, state: Path, look: bool = False) -> str | None:
+    """Why this query cannot be proposed, with the values a missing required filter could have. `look`: a query to look
+    around with, which also keeps to what the dataset's column list allows to be listed (kit/scan.py)."""
+    found = datalake.static_problem(sql) or (scan.problem(sql) if look else None)
     if not found or "needs a filter on" not in found:
         return found
     seen = {}
     for ds in _datasets(datalake.parse(sql)[0]):
         cols = [c for group in ds.required for c in group if c != "GROUP BY"]
+        cols += [f for c in ds.columns.values() for f in c.filters if look and f not in cols]
         seen.update(filters.known(ds, cols, state))
     values = "; ".join(f"{c}: {', '.join(v[:12])}{', ...' if len(v) > 12 else ''}" for c, v in seen.items())
     return ("NEEDS A FILTER: the data specification requires it. " + found + " Use the value the analyst agreed, or ask them."
@@ -55,8 +58,9 @@ def _datasets(tree) -> list:
 
 
 def documented(ds) -> set[str]:
-    """The column names a dataset's file mentions."""
-    return {c.lower() for c in filters.declared(ds)} | {t.lower() for t in re.findall(r"`(\w+)`", ds.body)}
+    """The columns a dataset's file describes: its column list, else every word its text has in backticks."""
+    told = {c.lower() for c in filters.declared(ds)}
+    return told | {c.lower() for c in ds.columns} if ds.columns else told | {t.lower() for t in re.findall(r"`(\w+)`", ds.body)}
 
 
 def conditions(sql: str) -> list[str]:
@@ -86,35 +90,71 @@ def notes(sql: str, look: bool = True) -> list[str]:
     if tree.find(exp.Star) and any(isinstance(e, exp.Star) or isinstance(e, exp.Column) and isinstance(e.this, exp.Star)
                                    for s in tree.find_all(exp.Select) for e in s.expressions):
         out.append("- It reads whole rows, amounts included.")
-    aliases = {a.alias.lower() for a in tree.find_all(exp.Alias)}
-    listed = set().union(*(documented(d) for d in used)) if used else set()
-    unknown = sorted({c.name for c in tree.find_all(exp.Column) if c.name and c.name.lower() not in listed | aliases})
-    if unknown:
-        out.append(f"- The data specification does not describe: {', '.join(unknown)}. What it means is yours to confirm.")
+    out += unlisted(sql)
     for ds in used:
         if ds.date_column:
-            days = _days(tree, ds.date_column)
+            days = _days(tree, ds)
             if days is None:
                 out.append(f"- No fixed range on {ds.date_column}: it may read every date loaded within its other filters.")
             elif days > MAX_DAYS:
                 out.append(f"- It covers {days} days of {ds.name}.")
+    for ds in used:                 # a breakdown by a column nobody has counted: the table may be long
+        group = tree.args.get("group") if isinstance(tree, exp.Select) else None
+        cols = [ds.column(c.name) for c in (group.find_all(exp.Column) if group else [])]
+        open_ = [c.name for c in cols if c and c.kind == SCAN and not c.is_date and not ds.hierarchy(c.name)]
+        if open_ and not look:
+            out.append(f"- One row for each {', '.join(open_)}: the data specification does not say how many there are.")
     strange = sorted({f.name.upper() for f in tree.find_all(exp.Anonymous)})
     if strange:
         out.append(f"- The kit does not know the function {', '.join(strange)}, so it could not check what it does.")
     return ["", *out] if out else []
 
 
-def _days(tree, column: str) -> int | None:
+def unlisted(sql: str) -> list[str]:
+    """The columns a query uses that the data specification does not describe: a recommendation, never a refusal (the owner's
+    decision, 2026-12-25). The analyst sees it before the yes; the source itself says when a column does not exist."""
+    try:
+        tree, _ = datalake.parse(sql)
+    except datalake.LakeError:
+        return []
+    used = _datasets(tree)
+    told = set().union(*(documented(d) for d in used)) if used else set()
+    aliases = {a.alias.lower() for a in tree.find_all(exp.Alias)}
+    names_ = {d.name.lower() for d in used}
+    unknown = {}
+    for c in tree.find_all(exp.Column):
+        if not c.name or c.name.lower() in told:
+            continue
+        if c.name.lower() in aliases:             # a result's own name, unless the alias only renames the source's column
+            inside, select = c.find_ancestor(exp.Alias), c.find_ancestor(exp.Select)
+            tables = {t.alias_or_name.lower(): t.name.lower() for t in select.find_all(exp.Table)
+                      if t.find_ancestor(exp.Select) is select} if select else {}
+            read = {tables.get(c.table.lower(), "")} if c.table else set(tables.values())
+            if not (inside and inside.alias.lower() == c.name.lower() and read and read <= names_):
+                continue
+        unknown.setdefault(c.name.lower(), c.name)
+    if not unknown:
+        return []
+    shown = ", ".join(sorted(unknown.values()))
+    if not any(d.columns for d in used):
+        return [f"- The data specification does not describe: {shown}. What it means is yours to confirm."]
+    every = {c.lower(): c for d in used for c in d.columns}
+    near = list(dict.fromkeys(every[m] for u in unknown for m in difflib.get_close_matches(u, every, 2, 0.6)))
+    return [f"- Not in the data specification's column list: {shown}. The kit cannot say what it means and has not checked its "
+            "values. A listed column is recommended where one fits" + (f" (closest: {', '.join(near)})" if near else "") + "."]
+
+
+def _days(tree, ds) -> int | None:
     """How many days the query's own conditions on the date column cover (the widest SELECT); None when open."""
     widest = 0
     for select in tree.find_all(exp.Select):
         mine = lambda n: n.find_ancestor(exp.Select) is select
-        if not any(mine(t) for t in select.find_all(exp.Table)):
+        if not any(mine(t) and t.name == ds.name for t in select.find_all(exp.Table)):      # not one that reads a WITH part
             continue
         lo = hi = fixed = None
         for node in (select.args["where"].find_all(exp.EQ, exp.In, exp.Between, exp.GT, exp.GTE, exp.LT, exp.LTE)
                      if select.args.get("where") else []):
-            if not (mine(node) and isinstance(node.this, exp.Column) and node.this.name.lower() == column.lower()):
+            if not (mine(node) and isinstance(node.this, exp.Column) and node.this.name.lower() == ds.date_column.lower()):
                 continue
             if isinstance(node, exp.EQ):
                 fixed = 1
@@ -128,8 +168,8 @@ def _days(tree, column: str) -> int | None:
                 hi = dialects.value(node.expression)
         if fixed is None:
             try:
-                fixed = (date.fromisoformat(hi[:10]) - date.fromisoformat(lo[:10])).days + 1
-            except (TypeError, ValueError):
+                fixed = (ds.day(hi) - ds.day(lo)).days + 1
+            except (TypeError, ValueError, AttributeError):
                 return None
         widest = max(widest, fixed)
     return widest
@@ -173,8 +213,9 @@ def _meta(path: Path) -> dict:
         return {}
 
 
-def saved_names(state: Path) -> list[tuple[str, str, list[str]]]:
-    """(dataset, column, values) from the results kept today: names really in the data."""
+def saved_names(state: Path) -> list[tuple[str, str, list[str], dict]]:
+    """(dataset, column, values, the filter values they were read under) from the results kept today: names really in the
+    data."""
     import pandas as pd
     out = []
     for meta in sorted((state / "queries").glob("*.json")) if (state / "queries").is_dir() else []:
@@ -182,7 +223,8 @@ def saved_names(state: Path) -> list[tuple[str, str, list[str]]]:
         if not kept.get("names") or time.time() - kept.get("at", 0) > FRESH_S or not path.is_file():
             continue
         frame = pd.read_csv(path, dtype=str, keep_default_na=False)
-        out += [(kept["dataset"], c, sorted({v for v in frame[c] if v})) for c in kept["names"] if c in frame.columns]
+        scope = scan.scope(kept["sql"], kept["dataset"])
+        out += [(kept["dataset"], c, sorted({v for v in frame[c] if v}), scope) for c in kept["names"] if c in frame.columns]
     return out
 
 

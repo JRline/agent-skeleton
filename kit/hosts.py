@@ -86,7 +86,7 @@ GLOSSARY_START = """# Your words for things in the data
 `kit.py find` reads this file. One line per meaning the analyst confirmed: their words (comma-separated), a colon,
 and what they mean in the data. The agent adds a line only after the analyst agrees.
 
-- Example term, its other spelling: division = Name As In The Data
+- Example term, its other spelling: column_name = Name As In The Data
 """
 
 

@@ -180,6 +180,7 @@ When nothing is open, a simple question takes two `yes` replies, and one when th
   goes to a new task.
 - **Not sure of a name?** Say so. The agent searches the data dictionaries and can write a small query to look in the
   source, also at columns the data specification leaves out. You see and approve that query like any other.
+- **A long list** (say, 18 names from a first query) goes to the source as one query, not one query per name.
 - If a run fails, the agent fixes the script, checks it again and sends you the new queries in full before asking to
   run again. After three failed runs on the same problem it stops and offers you options.
 - When you reject an edit or a result, give a reason: the agent treats it as outranking its plan.

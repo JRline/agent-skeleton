@@ -1,6 +1,6 @@
 """Fills an answer template from the script's variables, and records where each number came from.
 
-The answer of an analysis is a template: "RWA rose most in {top.division}, by {top.change:,.0f}". The model never
+The answer of an analysis is a template: "The total rose most in {top.store}, by {top.change:,.0f}". The model never
 types a number into it, so every number traces to the variable (and the cell) that computed it.
 
 Loaded by path in the isolated process (kit/_child.py), so it imports only the standard library.

@@ -37,7 +37,7 @@ CPU_SECONDS = 120            # the script's own work; time spent waiting for the
 MAX_STDOUT = 2000            # printed output kept per cell
 REPORT_ROWS = 10
 _CELL = re.compile(r"^# %%(.*)$", re.MULTILINE)
-_KIT_CALLS = {"run_sql", "read_input", "answer"}
+_KIT_CALLS = {"run_sql", "sql_list", "read_input", "answer"}
 
 
 # ---------------------------------------------------------------- the script and its cells
@@ -84,7 +84,59 @@ def check_script(text: str) -> list[str]:
         problems += _answer_shape(call)
     if answers and any(n.lineno > answers[0].lineno for n in tree.body if not _is_answer(n)):
         problems.append(f"line {answers[0].lineno}: answer() must be the last statement of the script.")
-    return problems + check_sql(tree)
+    return problems + repeat_problems(tree) + check_sql(tree)
+
+
+ONE_QUERY = ("One query takes the whole list: `<column> IN ({sql_list(values)})`, with that column in the SELECT and the GROUP BY, "
+             "then work on the rows in pandas. When the values come from a condition in the same source, the condition can go "
+             "inside: `IN (SELECT ...)`, with its own required filters.")
+_AGAIN = (ast.For, ast.While, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda, ast.FunctionDef)
+SAME = 3                     # this many queries that differ only in a value are one query with a list
+
+
+def repeat_problems(tree: ast.Module) -> list[str]:
+    """A query that a script would send again and again, once per value: in a loop, in a function, handed to map, or
+    copied. The analyst sees one query and approves it, and the source gets as many as the list is long."""
+    problems, inside, called = [], set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, _AGAIN):
+            once = {id(n) for part in [getattr(node, "iter", None)] + [g.iter for g in getattr(node, "generators", [])[:1]]
+                    if part is not None for n in ast.walk(part)}            # what a loop goes over is read once
+            inside |= {id(n) for n in ast.walk(node) if id(n) not in once}
+        if isinstance(node, ast.Call):
+            called.add(id(node.func))
+    shapes: dict[str, set[str]] = {}
+    lines: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Name) and node.id == "run_sql"):
+            continue
+        if id(node) in inside or id(node) not in called:
+            problems.append(f"line {node.lineno}: run_sql in a loop or a function sends the same query again for each value. "
+                            + ONE_QUERY)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "run_sql" and node.args \
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            sql = node.args[0].value
+            if shape := _shape(sql):
+                shapes.setdefault(shape, set()).add(sql)
+                lines.setdefault(shape, node.lineno)
+    problems += [f"line {lines[s]}: {len(same)} queries here differ only in a value. " + ONE_QUERY.replace("{sql_list(values)}", "'A', 'B'")
+                 for s, same in shapes.items() if len(same) >= SAME]
+    return problems
+
+
+def _shape(sql: str) -> str:
+    """The query with its `= value` and IN values blanked; "" when it has a range, whose copies are not one IN."""
+    try:
+        tree = datalake.parse(sql)[0].copy()
+    except datalake.LakeError:
+        return ""
+    if tree.find(exp.Between, exp.GT, exp.GTE, exp.LT, exp.LTE):
+        return ""
+    for literal in list(tree.find_all(exp.Literal)):
+        if isinstance(literal.parent, (exp.EQ, exp.In)):
+            literal.replace(exp.Placeholder())
+    return tree.sql()
 
 
 _STEP = re.compile(r"^Step (\d+)\s*:\s*\S")
@@ -113,7 +165,7 @@ def check_layout(text: str) -> list[str]:
         c["end"] = cells[i + 1]["line"] if i + 1 < len(cells) else 10**9
     setup = [n for n in statements(cells[0]) if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
     if any(not (isinstance(n, ast.ImportFrom) and n.module == "kit.script") for n in setup):
-        problems.append("the Setup cell holds only `from kit.script import run_sql, read_input, answer`: move "
+        problems.append("the Setup cell holds only `from kit.script import ...` as `kit new` wrote it: move "
                         "other code into a Step cell.")
     steps, last = cells[1:-1], cells[-1]
     if len(cells) < 2 or last["title"].lower() != "answer":
@@ -143,7 +195,7 @@ def _answer_shape(call: ast.Call) -> list[str]:
     records where it came from. A prepared string (an f-string, .format, a variable) arrives with the numbers already
     in it and nothing to trace."""
     how = ('write answer("""... {variable} ...""", tables={...}): a plain string with {fields} naming script '
-           'variables (e.g. {rwa_total:,.0f}, {top.risk_type}, {top.share:.1%}); the kit fills them')
+           'variables (e.g. {total:,.0f}, {top.name}, {top.share:.1%}); the kit fills them')
     template = call.args[0] if call.args else None
     problems = []
     if not (isinstance(template, ast.Constant) and isinstance(template.value, str)):
@@ -171,7 +223,7 @@ def template(arg: ast.expr) -> str | None:
     None when the SQL is a variable or an expression the kit cannot read."""
     if not isinstance(arg, ast.JoinedStr):
         return None
-    return "".join(v.value if isinstance(v, ast.Constant) else "{" + ast.unparse(v.value) + "}"
+    return "".join(v.value if isinstance(v, ast.Constant) else "{" + ast.unparse(v.value).replace("'", '"') + "}"
                    for v in arg.values).strip()
 
 
@@ -524,14 +576,20 @@ def _slug(text: str) -> str:
 CHAT_ROWS = 10               # rows of an answer's table repeated in the chat when its text names no figure
 
 
+def _dated(known) -> bool:
+    """Whether every number reads as a month (YYYYMM) or a day (YYYYMMDD)."""
+    month = known if known.between(190001, 210012).all() else known // 100 if known.between(19000101, 21001231).all() else None
+    return month is not None and (month % 100).between(1, 12).all() and (month is known or (known % 100).between(1, 31).all())
+
+
 def _figures(column) -> list[str]:
-    """A column as an analyst reads it: 33,040 and 4,200, or 0.0345. Years and id
-    numbers stay as they are."""
+    """A column as an analyst reads it: 33,040 and 4,200, or 0.0345. Years, id
+    numbers and dates written as a number (202506, 20250601) stay as they are."""
     import pandas as pd
     if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_bool_dtype(column):
         return ["(none)" if pd.isna(v) else str(v) for v in column]
     known = column.dropna()
-    plain = pd.api.types.is_integer_dtype(column) and (known.between(1900, 2100).all()
+    plain = pd.api.types.is_integer_dtype(column) and (known.between(1900, 2100).all() or _dated(known)
                                                          or re.search(r"(^|_)(id|year|code)s?$", str(column.name), re.I))
     whole = (known == known.round()).all() or known.abs().max() >= 1000
     return ["(none)" if pd.isna(v) else str(v) if plain else f"{v:,.0f}" if whole else f"{v:,.4g}" for v in column]
@@ -585,7 +643,7 @@ def report(record: dict, answer_file: str | None = None, how: str = "", charts: 
              for q in record["queries"]],
             ["Query", "Cell", "Source", "Rows", "Result"])]
     empty = [f"q{q['q']}" for q in record["queries"] if q["ok"] and not q["rows"]]
-    if empty:              # the usual sign of a name the data does not have ("Markets" for "Global Markets")
+    if empty:              # the usual sign of a name the data writes in another way
         lines += ["", f"! {', '.join(empty)} returned no rows. Check each filter value the request named with "
                   "`kit.py find` before anything else, and never report an empty result as a zero."]
     for cell in [] if simple else record["cells"]:

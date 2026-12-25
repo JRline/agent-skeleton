@@ -39,9 +39,15 @@ class Workspace(unittest.TestCase):
 
     def example(self, said: str) -> str:
         """The example script `new` prints, with its placeholders filled for the synthetic lake."""
-        return (said.split("EXAMPLE", 1)[1].split("# %% Step 1", 1)[1].split("\n\nIts text (", 1)[0].split("\n---", 1)[0]
-                .replace("<dataset>", "usage_limits").replace("<every required filter>", FILTERS)
-                .replace("<source>", "sample_lake"))
+        text = (said.split("EXAMPLE", 1)[1].split("# %% Step 1", 1)[1].split("\n\nIts text (", 1)[0].split("\n---", 1)[0])
+        for place, name in {"<dataset>": "usage_limits", "<every required filter>": FILTERS + " AND division = 'Global Markets'",
+                            "<source>": "sample_lake", "<group>": "business line", "<group column>": "business_line",
+                            "<item column>": "product", "<date column>": "as_of_date", "<amount column>": "amount",
+                            "<first date>": "2025-12-30", "<last date>": "2026-03-26", "<Measure>": "RWA",
+                            "<unit>": "JPY m"}.items():
+            text = text.replace(place, name)
+        self.assertNotRegex(text, r"<[a-z ]+>")
+        return text
 
     def test_the_procedure_from_start_to_answer_and_follow_up(self):
         said = self.kit("start", REQUEST)

@@ -20,3 +20,10 @@ dictionary: desk_risk_dims
   never add them across dates.
 - VaR and ES are not additive across desks (diversification); a sum over desks is an undiversified total, and must
   be called that.
+### Columns
+- `as_of_date` (date): the business day. Scan
+- `risk_class` (text): the desk's main risk. Fixed: `IR` (interest rate), `FX` (foreign exchange), `EQ` (equity)
+- `desk_code` (text): the market risk system's desk key. Scan
+- `metric` (text): which measure `value` is. Fixed: `VaR_1D_99` (1-day 99% VaR), `SVaR_1D_99` (stressed VaR),
+  `ES_10D_975` (10-day 97.5% expected shortfall)
+- `value` (number): the measure, JPY millions

@@ -1,7 +1,7 @@
 """`kit profile <dataset>`: the shape of a dataset from its small views, never from the fact table.
 
 Why: the size check and the agent both need to know how many members each level has and which dates are loaded
-(the latest CLOSED date, say). Guessing gets it wrong (8,000 business lines for 4), and asking a large lake with
+(the latest one, say). Guessing gets it wrong (8,000 for a level of 4), and asking a large lake with
 COUNT(DISTINCT ...) or MIN/MAX over the fact table scans every row of a partition. A real lake keeps small views for
 this, and the dataset file names them:
 
@@ -40,7 +40,7 @@ def _dataset(name: str):
 
 
 def _dates_spec(ds) -> tuple[str, list[str]]:
-    """`my_dates by scenario, version` -> ("my_dates", ["scenario", "version"])."""
+    """`my_dates by status, source` -> ("my_dates", ["status", "source"])."""
     view, _, by = ds.dates.partition(" by ")
     return view.strip(), [c.strip() for c in by.split(",") if c.strip()]
 
@@ -181,10 +181,11 @@ def level_count(prof: dict | None, column: str) -> int | None:
     return (prof or {}).get("levels", {}).get(column.lower()) or (prof or {}).get("levels", {}).get(column)
 
 
-def date_count(prof: dict | None, lo: str | None = None, hi: str | None = None) -> int | None:
-    """The most dates loaded for any split: an upper bound for a query grouped by date. With a range (ISO dates,
-    either end open), that count times the share of the loaded span the range covers, rounded up."""
+def date_count(prof: dict | None, lo: str | None = None, hi: str | None = None, ds=None) -> int | None:
+    """The most dates loaded for any split: an upper bound for a query grouped by date. With a range (dates as
+    the dataset writes them, either end open), that count times the share of the loaded span the range covers, rounded up."""
     from datetime import date
+    read = ds.day if ds else lambda text: date.fromisoformat(text[:10])
     rows = [r for r in (prof or {}).get("dates", []) if str(r.get("dates", "")).isdigit()]
     if not rows:
         return None
@@ -193,9 +194,9 @@ def date_count(prof: dict | None, lo: str | None = None, hi: str | None = None) 
     if not (lo or hi):
         return n
     try:
-        first, last = date.fromisoformat(best["first_date"][:10]), date.fromisoformat(best["latest_date"][:10])
-        a = max(first, date.fromisoformat(lo[:10])) if lo else first
-        b = min(last, date.fromisoformat(hi[:10])) if hi else last
+        first, last = read(best["first_date"]), read(best["latest_date"])
+        a = max(first, read(lo)) if lo else first
+        b = min(last, read(hi)) if hi else last
     except ValueError:
         return n
     span = (last - first).days or 1
@@ -205,7 +206,7 @@ def date_count(prof: dict | None, lo: str | None = None, hi: str | None = None) 
 def estimate(prof: dict | None, levels: list[str], depth: int, filters: dict[str, set[str]]) -> int | None:
     """At most how many members of `levels[depth]` the query's filters leave, from the profile's counts: the level's
     count, or, under a filtered ancestor, the count less one member for each ancestor left out (every node holds at
-    least one): 11 business lines in 4 divisions, filtered to one division, leaves at most 8. An upper bound, so the
+    least one): 11 members under 4 parents, filtered to one parent, leaves at most 8. An upper bound, so the
     size check never under-counts. None when the profile has no count for it."""
     low = [c.lower() for c in levels]
     total = level_count(prof, levels[depth])
@@ -249,7 +250,7 @@ def report(name: str, prof: dict, table) -> str:
         lines += ["", f"Dates loaded ({ds.date_column})" + (": " + ", ".join(f"{k} = {v}" for k, v in same.items())
                                                              + " throughout" if same else "") + ":", "",
                   table(rows, cols + ["first", "latest", "dates"]),
-                  "", "Use these dates as literals in the script (e.g. the latest CLOSED date): no MAX() subquery."]
+                  "", "Use these dates as literals in the script (e.g. the latest one): no MAX() subquery."]
     else:
         lines.append(f"- Dates: not profiled (no dates view). `kit.py profile {name} --scan` reads them from the "
                      "dataset once, within its default filters: ask the analyst first.")

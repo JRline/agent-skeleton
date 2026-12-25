@@ -32,7 +32,9 @@ COMMON = {"what", "how", "why", "show", "give", "list", "which", "the", "is", "a
           "excel", "csv", "xlsx", "pdf", "html", "workbook", "spreadsheet", "file", "report", "page", "dashboard",
           "also", "then", "just", "only", "look", "doing", "going", "stuff", "things", "fine", "ok", "okay", "need",
           "want", "like", "about", "should", "would", "will", "there", "here", "what's", "how's", "much", "many"}
-TIME = {"latest", "lately", "recent", "recently", "now", "today", "yesterday", "current", "currently", "last",
+MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+          "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"}
+TIME = MONTHS | {"latest", "lately", "recent", "recently", "now", "today", "yesterday", "current", "currently", "last",
         "previous", "prior", "next", "day", "days", "week", "weeks", "month", "months", "quarter", "quarters",
         "year", "years", "daily", "monthly", "quarterly", "yearly", "end", "start", "trend", "ytd", "mtd", "qtd"}
 LOOSE = ("glossary", "exact", "initials", "word")      # a lowercase word counts only on these, never on close spelling
@@ -40,16 +42,16 @@ PERIOD = re.compile(r"^(FY\d{2,4}(Q[1-4]|H[12])?|Q[1-4]|H[12]|\d{4}(-\d{2}){0,2}
 
 
 def request_names(request: str, workspace: Path | None) -> list[str]:
-    """Names in the request worth checking: runs of capitalised words or codes ("Global Markets", "CIB", "FY2025Q3")
-    and any glossary word it contains ("flash"). Sentence-initial question words are left out."""
+    """Names in the request worth checking: runs of capitalised words or codes ("Harbour View", "HVS")
+    and any glossary word it contains. Sentence-initial question words are left out."""
     found = []
     for run in re.findall(r"(?:\b[A-Z][\w&.-]*(?:\s+(?:&\s+)?[A-Z][\w&.-]*)*)", request):
         words = run.split()
         while words and words[0].lower() in COMMON:
             words = words[1:]
-        words = [w for w in words if not PERIOD.match(w.strip(".,"))]
+        words = [w for w in words if not PERIOD.match(w.strip(".,")) and w.strip(".,").lower() not in MONTHS]
         if len(words) > 1 and names.find([" ".join(words)], workspace)[0]["verdict"] == "NOT FOUND":
-            found += words                      # "IRB RWA": two names side by side, not one phrase
+            found += words                      # two names side by side, not one phrase
         elif words:
             found.append(" ".join(words))
     text = f" {names.norm(request)} "
@@ -59,16 +61,16 @@ def request_names(request: str, workspace: Path | None) -> list[str]:
     for first in re.findall(r"(?:^|[.?!;]\s+)([A-Z][\w-]*)", request):   # capitalised only because a sentence
         if first in found and names.find([first], workspace)[0]["verdict"] == "NOT FOUND":   # starts with it:
             found.remove(first)                           # a verb ("Extract ...", "Also ..."), not a name
-    columns = {t for ds in connectors.datasets().values() for levels in ds.dimensions for c in levels
-               for t in names._words(c.replace("_", " "))}     # "business line", "product": the breakdown, not a name
+    columns = {t for ds in connectors.datasets().values() for c in [*sum(ds.dimensions, []), *ds.columns]
+               for t in names._words(c.replace("_", " "))}       # the breakdown ("by store"), not a name
     columns |= {t for name in connectors.datasets() for t in names._words(name.replace("_", " "))}   # a dataset
     lower = {w for w in re.findall(r"\b[a-z][a-z&-]{3,}\b", request)
              if w not in COMMON and w not in TIME and names.norm(w) not in {names.norm(f) for f in found}
              and not set(names._words(w)) & columns}
-    for result in names.find(sorted(lower), workspace) if lower else []:   # "loans": a business word in lower case
+    for result in names.find(sorted(lower), workspace) if lower else []:   # a name in lower case
         if result["verdict"] != "NOT FOUND" and any(h["how"] in LOOSE for h in result["hits"]):
             found.append(result["term"])
-    for phrase in _before_a_kind(request):            # "the prime finance book": a name nobody wrote in capitals, known
+    for phrase in _before_a_kind(request, workspace):   # "the harbour view store": a name nobody wrote in capitals, known
         inside = set(names.norm(phrase).split())       # or not: left out, it would drop out of the request in silence
         if not any(inside <= set(names.norm(f).split()) for f in found):
             found = [f for f in found if not set(names.norm(f).split()) <= inside] + [phrase]
@@ -80,35 +82,61 @@ def request_names(request: str, workspace: Path | None) -> list[str]:
     return out
 
 
-KINDS = {"book", "desk", "portfolio", "division", "business", "product", "region", "sector", "counterparty", "client",
-         "customer", "fund", "unit", "team"}                      # nouns an analyst puts a name in front of
+# Everyday words that stand before a noun without naming anything. Words of one subject do not belong here: `_vocabulary`
+# takes those from the dataset files, the skills and the glossaries.
 PLAIN = {"biggest", "largest", "smallest", "top", "main", "total", "whole", "entire", "same", "new", "old", "single",
          "other", "another", "certain", "some", "both", "few", "several", "different", "specific", "individual", "first",
-         "second", "third", "higher", "lower", "highest", "lowest", "best", "worst", "trading", "banking", "or", "no",
-         "one", "two", "three", "five", "ten", "own", "our", "their", "your", "his", "her", "its", "these", "those",
+         "second", "third", "higher", "lower", "highest", "lowest", "best", "worst", "or", "no", "average", "overall",
+         "one", "two", "three", "four", "five", "six", "ten", "own", "our", "their", "your", "his", "her", "its", "these", "those",
          "change", "changed", "changes", "move", "moved", "moves", "movement", "but", "not", "than", "when", "where",
          "who", "if", "so", "within", "across", "under", "above", "below", "inside", "off", "through", "during", "using",
-         "use", "used", "usage", "drive", "drives", "drove", "driven", "drivers", "caused", "went", "go", "goes", "rose",
-         "fell", "split", "broken", "down", "including", "excluding", "without", "versus", "against", "towards", "until",
-         "after", "before", "it's", "limit", "limits", "breach", "breaches", "amount", "number", "level", "contributed",
-         "holds", "hold", "held"}
+         "use", "used", "drive", "drives", "drove", "driven", "drivers", "caused", "went", "go", "goes", "rose", "rise",
+         "fell", "fall", "split", "broken", "down", "including", "excluding", "without", "versus", "against", "towards", "until",
+         "after", "before", "it's", "amount", "number", "level", "contributed", "contribute", "most", "more", "less", "least",
+         "holds", "hold", "held", "increase", "increased", "decrease", "decreased", "grew", "grow", "growth", "difference",
+         "question", "answer", "data", "figure", "figures", "percent", "percentage", "share", "between", "because", "their",
+         "they", "them", "been", "being", "had", "know", "see", "help", "us", "let", "highest", "still", "yet", "ever", "each"}
 
 
-def _before_a_kind(request: str) -> list[str]:
-    """Lower-case words written straight before a kind of thing in the singular: "the hedge fund book" -> "hedge fund".
-    At most three words, ended by any everyday word."""
+def _vocabulary(workspace: Path | None) -> set[str]:
+    """Every word the dataset files, skills and glossaries use: a word of the subject, not an unknown name."""
+    texts = [ds.doc() for ds in connectors.datasets().values()] + list(connectors.datasets())
+    texts += [f"{s.name} {s.description} {s.when_to_use}" for s in list_skills()]
+    texts += [f"{n.alias} {n.text}" for n in names.glossaries(workspace)]
+    return {w for t in texts for w in names._words(t)}
+
+
+def _before_a_kind(request: str, workspace: Path | None = None) -> list[str]:
+    """Lower-case words written straight before a kind of thing in the singular: with a column `store_name`, "the harbour
+    view store" -> "harbour view". The kinds come from the dataset files (names.kinds). At most three words, ended by any
+    everyday word; words the documentation itself uses are no name."""
+    kinds, known = names.kinds(), _vocabulary(workspace)
     words, out = re.findall(r"[\w&'-]+|[.,;:?!()]", request), []
     for i, word in enumerate(words):
-        if word.lower() not in KINDS or (i + 1 < len(words) and words[i + 1].lower() in KINDS):
+        if word.lower() not in kinds or (i + 1 < len(words) and words[i + 1].lower() in kinds):
             continue
         run, j = [], i - 1
         while j >= 0 and len(run) < 3 and re.fullmatch(r"[a-z][a-z&-]+", words[j]) \
                 and not {words[j]} & (COMMON | TIME | PLAIN):
             run.insert(0, words[j])
             j -= 1
-        if run and not (len(run) == 1 and run[0] in KINDS):
+        if not run:
+            continue
+        whole = " ".join([*run, word])                 # the value may hold the noun itself ("north coast" in column coast)
+        hit = names.find([whole], workspace)[0]
+        if hit["verdict"] == "USE" and "." in hit["hits"][0]["where"]:        # a value, not the column's own name
+            out.append(whole)
+        elif not set(names._words(" ".join(run))) <= known:
             out.append(" ".join(run))
     return out
+
+
+def unplaced(request: str, found: list[str], workspace: Path | None) -> list[str]:
+    """The request's lower-case words that match nothing: not everyday words, not in the documentation, not part of a name
+    already found. One of them may be a name nobody recognised, so `start` shows them instead of dropping them."""
+    known = _vocabulary(workspace) | {w for f in found for w in names._words(f)}
+    return [w for w in dict.fromkeys(re.findall(r"\b[a-z][a-z'&-]{2,}\b", request))
+            if w not in COMMON | TIME | PLAIN and not set(names._words(w)) <= known]
 
 
 def matching_skills(request: str) -> list[str]:
@@ -122,9 +150,9 @@ SPEC = "DATASET.COLUMN=WORD,WORD, or DATASET.COLUMN@LEVEL=VALUE for the block un
 
 
 def parse_lookup(spec: str) -> tuple[str, str, list[str], tuple[str, str] | None]:
-    """`sales.product=fx forwards,loans` -> (dataset, column, words, None);
-    `sales.product@division=Markets` -> (dataset, column, [], ("division", "Markets")): the block under a node;
-    `sales.product@division=Markets=fx` -> both: words matched inside that block."""
+    """`sales.item=red tea,cups` -> (dataset, column, words, None);
+    `sales.item@category=Drinks` -> (dataset, column, [], ("category", "Drinks")): the block under a node;
+    `sales.item@category=Drinks=tea` -> both: words matched inside that block."""
     m = re.match(r"\s*([\w.]+)\.(\w+)\s*(?:@\s*(\w+)\s*=\s*([^=]+?))?\s*(?:=\s*(.*))?$", spec)
     if not m:
         raise ValueError(f"--lookup {spec!r}: write {SPEC}.")

@@ -261,8 +261,8 @@ class Lake:
 
 def required_filters() -> dict[str, list[list[str]]]:
     """Datasets whose file sets `required_filters`: every comma-separated group must be filtered on any one of its
-    columns (e.g. a date range by as_of_date or fiscal_year); a group marked "(or GROUP BY)" may instead be split
-    by in GROUP BY (e.g. one row per scenario: never added together)."""
+    columns (e.g. a period by its date or its year column); a group marked "(or GROUP BY)" may instead be split
+    by in GROUP BY (one row per value: never added together)."""
     return {name: ds.required for name, ds in connectors.datasets().items() if ds.required}
 
 

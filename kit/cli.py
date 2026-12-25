@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     p = verbs.add_parser("page", help="redraw answer.html from the last run and page.json (charts); runs nothing")
     p.add_argument("script")
     p = verbs.add_parser("find", help="what the analyst's words mean in the data (glossaries and documentation)")
-    p.add_argument("terms", nargs="+", help='each name as the analyst wrote it, e.g. "Markets" "CIB" "Europe"')
+    p.add_argument("terms", nargs="+", help='each name as the analyst wrote it, each in its own quotes')
     p = verbs.add_parser("brief", help="setup, skills, datasets, the request's names and lookups in one command")
     p.add_argument("request", help="the analyst's request, as they wrote it")
     p.add_argument("--names", nargs="*", default=[], help="names in the request to check (capitalised words and "

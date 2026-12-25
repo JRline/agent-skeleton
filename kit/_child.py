@@ -41,6 +41,7 @@ def main():
         with contextlib.suppress(Exception):
             resource.setrlimit(resource.RLIMIT_CPU, (job["cpu_seconds"], job["cpu_seconds"]))
     answer_mod = _load(job["answer_module"], "kit_answer")
+    sql_list = _load(job["answer_module"].replace("answer.py", "sqllist.py"), "kit_sqllist").sql_list
     inputs = Path(job["inputs"])
     state = {"cell": 0, "answer": None}
 
@@ -81,7 +82,7 @@ def main():
         setattr(pd, name, blocked)
 
     script = types.ModuleType("kit.script")
-    script.run_sql, script.read_input, script.answer = run_sql, read_input, answer
+    script.run_sql, script.read_input, script.answer, script.sql_list = run_sql, read_input, answer, sql_list
     package = types.ModuleType("kit")
     package.script = script
     fakes = {"kit": package, "kit.script": script}
@@ -188,7 +189,7 @@ def _csv(table) -> str:
     if isinstance(table, pd.Series):
         table = table.reset_index()
     if not isinstance(table, pd.DataFrame):
-        raise TypeError("answer(tables=...) takes DataFrames, e.g. tables={'Change by division': compare}.")
+        raise TypeError("answer(tables=...) takes DataFrames, e.g. tables={'<title>': table}.")
     keep_index = not isinstance(table.index, pd.RangeIndex)
     return table.to_csv(index=keep_index)
 

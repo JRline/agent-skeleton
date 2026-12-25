@@ -2,15 +2,16 @@
 
 Two gates in `kit check`:
 
-A. **Known values only.** Every literal filter on a dataset's declared dimension (`division = 'X'`,
-   `product IN ('X', 'Y')`) must be a value the kit has seen for that column: in the dataset's documentation, a
-   glossary, the default filters, or a lookup of the data (`kit lookup`, kept in `.kit/lookups/`). A name the agent
-   made up ("Markets", "Germany") is refused with the command that looks it up. Values a script takes from an
-   earlier query's result are data, not names, and are not checked.
+A. **Known values only.** Every literal filter on a column whose values matter (a declared dimension, or a column the
+   file's list marks Fixed or Scan: `<column> = 'X'`, `<column> IN ('X', 'Y')`) must be a value the kit has seen for that
+   column. A Fixed column: one of the values its list gives, nothing else. Any other: a value from the documentation, a
+   glossary, the default filters, the data dictionary, a lookup or an approved query (for a Scan column, one read under
+   the same required filters: kit/scan.py). A name the agent made up is refused with the way to look it up. Values a
+   script takes from an earlier query's result are data, not names, and are not checked.
 
 B. **Open names are answered.** `find`, `lookup` and `brief` record each of the analyst's words and its verdict
    (`.kit/names.json`). `kit new` writes them into the script's docstring under `Names:`, one line each:
-   `- Markets → division = Global Markets (glossary)`, or `- loans → ? (ASK: SME Loans; Term Loans)` for one still
+   `- <word> → <column> = <value> (glossary)`, or `- <word> → ? (ASK: <value>; <value>)` for one still
    open. `kit check` refuses a script with an open line (`?`) or without a line for a word looked up since; the
    check's message shows the lines first, so the analyst confirms what each word became when they approve.
 """
@@ -24,8 +25,9 @@ import time
 from pathlib import Path
 
 from agent import connectors, datalake, dialects
+from agent.connectors import FIXED, SCAN
 
-from . import names, private_folder
+from . import names, private_folder, scan
 
 LOG = "names.json"
 OPEN = ("ASK", "NOT FOUND")
@@ -129,46 +131,68 @@ def claim(text: str, state: Path, script: str) -> None:
 
 # ---------------------------------------------------------------- A: only values the kit has seen
 
-def _dimension_columns() -> dict[str, set[str]]:
-    return {name: {c.lower() for h in ds.dimensions for c in h} for name, ds in connectors.datasets().items()}
+def _checked() -> dict[str, set[str]]:
+    """The columns whose filter values must be known, per dataset: its dimensions, and every column its list marks Fixed
+    or Scan. Dates are checked elsewhere (the profile holds the ones loaded)."""
+    return {name: ({c.lower() for h in ds.dimensions for c in h}
+                   | {c.name.lower() for c in ds.columns.values() if c.kind and not c.is_date}) - {ds.date_column.lower()}
+            for name, ds in connectors.datasets().items()}
 
 
-def known_values(state: Path, workspace: Path | None) -> dict[tuple[str, str], set[str]]:
-    """(dataset, column) -> the values the kit has seen for a dimension column."""
-    dims = _dimension_columns()
-    known: dict[tuple[str, str], set[str]] = {}
-    add = lambda ds, col, value: known.setdefault((ds, col.lower()), set()).add(value)
-    for name, ds in connectors.datasets().items():
-        text = ds.doc() + "\n" + ds.defaults
-        for line in text.splitlines():                  # documented values: on a line about the column
-            ticks = re.findall(r"`([^`]+)`", line)
-            for col in (t for t in ticks if t.lower() in dims[name]):
-                for value in ticks:
-                    if value.lower() not in dims[name]:
-                        add(name, col, value)
-        for col, value in re.findall(r"\b(\w+)\s*=\s*'([^']*)'", ds.defaults):
+def _documented(ds, dims: set[str]):
+    """(column, value) for each value the dataset's file gives. From its column list when it has one; else a guess from its
+    prose: on a line that names a dimension, the other words in backticks."""
+    for col, value in re.findall(r"\b(\w+)\s*=\s*'([^']*)'", ds.defaults):
+        yield col, value
+    if ds.columns:
+        yield from ((c.name, v) for c in ds.columns.values() for v in c.values)
+        return
+    for line in (ds.doc() + "\n" + ds.defaults).splitlines():
+        ticks = re.findall(r"`([^`]+)`", line)
+        for col in (t for t in ticks if t.lower() in dims):
+            yield from ((col, value) for value in ticks if value.lower() not in dims)
+
+
+def known_values(state: Path, workspace: Path | None) -> dict[tuple[str, str], dict[str, list[dict]]]:
+    """(dataset, column) -> each value the kit has seen -> the filter values it was read under, one entry per query
+    ([]: it holds everywhere)."""
+    dims, found = _checked(), connectors.datasets()
+    known: dict[tuple[str, str], dict[str, list[dict]]] = {}
+
+    def add(ds: str, col: str, value: str, scope: dict | None = None) -> None:
+        seen = known.setdefault((ds, col.lower()), {})
+        marked = found[ds].column(col)
+        if marked and marked.kind == FIXED and value not in marked.values:
+            return                                     # the file lists every value: nothing else adds one
+        if not scope or not (marked and marked.kind == SCAN):
+            seen[value] = []
+        elif seen.get(value) != []:
+            seen.setdefault(value, []).append(scope)
+
+    for name, ds in found.items():
+        for col, value in _documented(ds, dims[name]):
             add(name, col, value)
     for entry in names.glossaries(workspace):          # glossary meanings: col = value, col IN ('a', 'b')
-        found = [(m.group(1), re.findall(r"'([^']*)'", m.group(2)))
+        meant = [(m.group(1), re.findall(r"'([^']*)'", m.group(2)))
                  for m in re.finditer(r"\b(\w+)\s+IN\s*\(([^)]*)\)", entry.text, re.I)]
-        found += [(m.group(1), [m.group(2) if m.group(2) is not None else m.group(3).strip()])
+        meant += [(m.group(1), [m.group(2) if m.group(2) is not None else m.group(3).strip()])
                   for m in re.finditer(r"\b(\w+)\s*=\s*(?:'([^']*)'|([^;('=]+))", entry.text)]
-        for col, values in found:
+        for col, values in meant:
             for ds_name, cols in dims.items():
                 if col.lower() in cols:
                     for v in values:
                         add(ds_name, col, v)
     from . import profile
-    for name in connectors.datasets():                  # the whole dictionary today's profile cached
+    for name in found:                                  # the whole dictionary today's profile cached
         frame = profile.dictionary(state, name)
-        for col in (c for c in (frame.columns if frame is not None else []) if c.lower() in dims.get(name, set())):
+        for col in (c for c in (frame.columns if frame is not None else []) if c.lower() in dims[name]):
             for value in frame[col].unique():
                 if value:
                     add(name, col, value)
     from . import query
-    for name, col, values in query.saved_names(state):       # names the agent's approved queries brought back
+    for name, col, values, scope in query.saved_names(state):       # names the agent's approved queries brought back
         for value in values if col.lower() in dims.get(name, set()) else []:
-            add(name, col, value)
+            add(name, col, value, scope)
     for path in (state / "lookups").glob("*.csv") if (state / "lookups").is_dir() else []:
         dataset = path.stem.split("__")[0]
         with path.open(newline="", encoding="utf-8") as f:
@@ -179,14 +203,14 @@ def known_values(state: Path, workspace: Path | None) -> dict[tuple[str, str], s
     return known
 
 
-def value_problems(sql: str, known: dict[tuple[str, str], set[str]]) -> list[str]:
-    """Literal filters on declared dimensions whose value the kit has not seen."""
+def value_problems(sql: str, known: dict[tuple[str, str], dict[str, list[dict]]]) -> list[str]:
+    """Literal filters on a checked column whose value the kit has not seen, or has seen only under other filters."""
     from sqlglot import exp
     try:
         tree, _ = datalake.parse(sql)
     except datalake.LakeError:                   # the same reading as the SQL guard's, which reports it (check_sql)
         return []
-    dims = _dimension_columns()
+    dims, found = _checked(), connectors.datasets()
     used = [t.name for t in tree.find_all(exp.Table) if t.name in dims]
     problems = []
     for node in tree.find_all(exp.EQ, exp.NEQ, exp.In):
@@ -198,28 +222,42 @@ def value_problems(sql: str, known: dict[tuple[str, str], set[str]]) -> list[str
             items = [s for s in (node.this, node.expression) if not isinstance(s, exp.Column)]
         if col is None:
             continue
-        literals = [lit.this for lit in items if isinstance(lit, exp.Literal)
-                    and lit.is_string and not lit.this.startswith("{")]     # `{x}`: filled in at run time
-        owners = [d for d in used if col.name.lower() in dims[d]]
-        for value in literals:
-            for dataset in owners:
-                seen = known.get((dataset, col.name.lower()), set())
+        literals = [lit for lit in items if isinstance(lit, exp.Literal)
+                    and not lit.this.startswith("{")]                       # `{x}`: filled in at run time
+        where = scan.chosen(node.find_ancestor(exp.Select))
+        for dataset in (d for d in dict.fromkeys(used) if col.name.lower() in dims[d]):
+            seen, column = known.get((dataset, col.name.lower()), {}), found[dataset].column(col.name)
+            fixed = bool(column and column.kind == FIXED)
+            for value in (lit.this for lit in literals if lit.is_string or fixed):
                 if value in seen:
+                    read_for = scan.outside(where, seen[value]) if seen[value] else ""
+                    if read_for:
+                        problems.append(f"{col.name} = {value!r} was read from {dataset} only for {read_for}. This query has "
+                                        f"other filters: list the values again under them. {scan.how(found[dataset], column)}")
                     continue
-                same = [v for v in seen if v.lower() == value.lower()]
-                hint = (f" The data writes it {same[0]!r}." if same else
-                        f" No {col.name} values seen yet." if not seen else "")
-                problems.append(f"{col.name} = {value!r} is not a {col.name} the kit has seen in {dataset}.{hint} "
-                                f"Look it up first (`kit.py lookup {dataset} {col.name} \"{value}\"`, or "
-                                f"`--lookup {dataset}.{col.name}={value}` in a brief), settle it with the analyst, "
-                                "and filter on the exact value.")
+                problems.append(_unknown(found[dataset], column, col.name, value, seen))
     return problems
+
+
+def _unknown(ds, column, name: str, value: str, seen) -> str:
+    """Why a value is refused, and where the real ones are: in the file's list, in the data, or one lookup away."""
+    same = [v for v in seen if v.lower() == value.lower()]
+    if column and column.kind == FIXED:
+        shown = ", ".join(repr(v) for v in list(column.values)[:30])
+        return (f"{name} = {value!r} is not one of the values the data specification of {ds.name} lists: {shown}. "
+                + (f"The data writes it {same[0]!r}. " if same else "Ask the analyst which one they mean. "))
+    hint = (f" The data writes it {same[0]!r}." if same else f" No {name} values seen yet." if not seen else "")
+    if column and column.kind == SCAN and not ds.dictionary:
+        return f"{name} = {value!r} is not a {name} the kit has seen in {ds.name}.{hint} Look first: {scan.how(ds, column)}"
+    return (f"{name} = {value!r} is not a {name} the kit has seen in {ds.name}.{hint} "
+            f"Look it up first (`kit.py lookup {ds.name} {name} \"{value}\"`), settle it with the analyst, "
+            "and filter on the exact value.")
 
 
 # ---------------------------------------------------------------- C: no whole-table pulls at full granularity
 
 MAX_ROWS = 50_000           # a query's estimated result; above it, aggregate higher, filter a block, or fewer dates
-OTHER = 3                   # values assumed for a small split column (a scenario, a version) the profile does not list
+OTHER = 3                   # values assumed for a split column that neither the file's list nor the profile sizes
 HARD_MAX = 1_000_000        # the most a declared large extract may ask for (Excel holds 1,048,576 rows)
 EXTRACT = re.compile(r"^\s*Large extract:\s*up to\s*([\d,]+)\s*rows\s*\((.+)\)\s*$", re.I | re.M)
 
@@ -273,29 +311,15 @@ def _cache_rows(state: Path, dataset: str, levels: list[str], need: int) -> list
     return None
 
 
-def _filter(node) -> tuple[str | None, list[str]]:
-    """One `column = value` or `column IN (...)` filter: the column and its values. A scalar subquery (`= (SELECT
-    MAX(...))`) counts as one value; literals inside a subquery belong to the subquery, not to this filter."""
-    from sqlglot import exp
-    if isinstance(node, exp.In):
-        if not isinstance(node.this, exp.Column) or node.args.get("query"):
-            return None, []                         # IN (SELECT ...): any number of values
-        items = node.expressions
-        col = node.this
-    else:
-        col, other = (node.this, node.expression) if isinstance(node.this, exp.Column) else (node.expression, node.this)
-        if not isinstance(col, exp.Column):
-            return None, []
-        items = [other]
-    values = []
-    for item in items:
-        if (value := dialects.value(item)) is not None:
-            values.append(value)
-        elif isinstance(item, (exp.Subquery, exp.Select)):
-            values.append(f"<subquery {id(item)}>")
-        else:
-            return None, []                         # an expression the kit cannot count
-    return col.name.lower(), values
+def _count(ds, column: str, state: Path) -> int | None:
+    """How many values a listed column has: its Fixed values, or those an approved query brought back today."""
+    from . import query
+    marked = ds.column(column)
+    if marked and marked.kind == FIXED:
+        return len(marked.values)
+    seen = {v for name, col, values, _ in query.saved_names(state) if name == ds.name and col.lower() == column.lower()
+            for v in values} if marked else set()
+    return len(seen) or None
 
 
 def scan_problems(sql: str) -> list[str]:
@@ -367,13 +391,8 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS, sizes: list | No
             problems.append(f"SELECT * on {ds.name}: name the columns you need, aggregated to the level the "
                             "question needs.")
             continue
-        filters: dict[str, set[str]] = {}
         where = select.args.get("where")
-        for node in (where.find_all(exp.EQ, exp.In) if where else []):
-            if mine(node):                         # this SELECT's own filters, never a subquery's
-                col, values = _filter(node)
-                if col and values:
-                    filters.setdefault(col, set()).update(values)
+        filters = scan.chosen(select)              # this SELECT's own filters, never a subquery's
         group = select.args.get("group")
         if group:
             grouped = [c.name.lower() for c in group.find_all(exp.Column) if mine(c)]
@@ -393,6 +412,8 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS, sizes: list | No
             rows = _cache_rows(state, ds.name, levels, need)
             if rows is None:
                 n = profile.estimate(prof, levels, depth, filters)
+                if n is None and (count := _count(ds, levels[depth], state)):
+                    n = min(count, len(filters.get(low[depth]) or range(count)))
                 if n is None:
                     unsized.append(levels[depth])
                 else:
@@ -415,14 +436,14 @@ def size_problems(sql: str, state: Path, limit: int = MAX_ROWS, sizes: list | No
             if listed:
                 factors.append((col, len(listed)))
             elif col == date_col or col == "*rows" or "date" in col:
-                n = profile.date_count(prof, *_date_range(where, mine, date_col or col))
+                n = profile.date_count(prof, *_date_range(where, mine, date_col or col), ds)
                 if n is None:
                     unsized.append(col if col != "*rows" else "every row")
                 else:
                     factors.append((col if col != "*rows" else "dates (raw rows)", n))
             else:
                 split = {r.get(col) for r in (prof or {}).get("dates", []) if col in r}
-                factors.append((col, len(split) or OTHER))
+                factors.append((col, _count(ds, col, state) or len(split) or OTHER))
         if unsized:
             problems.append(f"{ds.name} grouped by {', '.join(unsized)}, which the kit has not sized: profile the "
                             f"dataset first (`kit.py start \"<the same request>\"`, or `kit.py profile "

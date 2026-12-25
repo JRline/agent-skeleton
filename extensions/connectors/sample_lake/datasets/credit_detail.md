@@ -23,3 +23,17 @@ dates: credit_detail_dates by entity
 - Counterparty credit risk, CVA and other RWA are not here.
 ### Time
 - `as_of_date`: the CLOSED business days of usage_limits. Balances: never add them across dates.
+### Columns
+- `partition_key` (text): the fiscal year, the partition. Fixed: `FY2025`
+- `as_of_date` (date): the business day. Scan
+- `entity` (text): the reporting entity. Fixed: `DemoBank Group`
+- `currency` (text): the currency of `rwa`. Fixed: `JPY`
+- `sector` (text): the counterparty's sector. Fixed: `Manufacturing`, `Real estate`, `Retail`, `Shipping`, `Technology`,
+  `Utilities`
+- `counterparty_name` (text): the counterparty. Scan
+- `counterparty_id` (text): its key, e.g. CP1003. Scan
+- `product_id` (text): the product key of usage_limits. Scan
+- `location` (text): the region leaf. Fixed: `Hong Kong`, `London`, `New York`, `Osaka`, `Singapore`, `Tokyo`
+- `component_code` (text): the credit component. Fixed: `CRD_STD` (SA), `CRD_FND` (F-IRB), `CRD_ADV` (A-IRB),
+  `CRD_SLT` (supervisory slotting)
+- `rwa` (number): risk-weighted assets, JPY millions

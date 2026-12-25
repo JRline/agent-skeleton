@@ -10,6 +10,26 @@ next commit. Read the latest sections before you start a task: they say what is 
 
 ## Unreleased
 
+- **The column list in a data specification, no dataset names in the kit, and one query per list** (the owner's request).
+  - **`### Columns`, last in a dataset file, says where each column's values come from.** `Fixed:` lists every value: names are
+    checked against it with no query and any other value is refused. `Scan`: the agent writes the query that lists the values, in
+    the source's SQL; it needs a value for every required filter (and those after "also filter on"), and a name it finds counts
+    only for those filter values. No mark: never listed. A column the list leaves out is not refused:
+    the message for the yes points it out and recommends a listed one. New: `agent/connectors/columns.py`, `kit/scan.py`; format in
+    `docs/dataset_entry.md`. `kit status` reports a mistake in the list with its line.
+  - **The kit no longer assumes what the data is about.** Fixed lists of business words in `kit/brief.py` and `kit/near.py` decided what
+    could be a name, so a name on another subject was dropped in silence. The nouns now come from the dataset files' columns, and
+    `start` prints `WORDS THE KIT DOES NOT KNOW` for the rest. Sample names are out of the rule, the script example, the messages
+    and the comments. `tests/test_extension_boundary.py` fails if one comes back.
+  - **A list of values goes in one query.** A script had sent its main query 18 times, once per value: the rules never mentioned a
+    list, and the check showed the query once. New `sql_list(values)` for `<column> IN ({sql_list(values)})` (`kit/sqllist.py`, at most 1,000
+    values). The check refuses `run_sql` in a loop, a comprehension or a function, and three queries that differ only in a value.
+  - Fixed on the way: a query with `{table["column"]}` in it was not checked before the run, only when it was sent. Month
+    names no longer count as open names, and months or days written as a number (202506) print without a comma.
+  **What this changes for you:** add a `### Columns` list to each dataset file (a file without one still works as before). Run `kit init`
+  again in each workspace, restart open brokers and start new conversations. An older script with `run_sql` in a loop is refused at
+  its next check. The sample input `sample_capital.csv` is now `sample_table.csv`. Not tried yet in a live Cline, on a real Windows PC
+  or in production.
 - **The command line is trimmed to three steps: request, query, answer** (the owner's decision: the agent spent its time looking
   things up in skills and specifications). In simulated Cline chats a simple question now takes 4 commands and 2 yeses. A vague
   book name took 6 and 8 commands instead of 8 commands and an edit.

@@ -1,4 +1,4 @@
-"""The three calls an analysis script makes: run_sql, read_input and answer.
+"""The calls an analysis script makes: run_sql (with sql_list for a list of values), read_input and answer.
 
 This file is what a script gets when it is run on its own (`python analysis.py`, outside any coding agent): it
 queries directly, asking for the password once if the source needs a login. Under `kit run` the isolated process
@@ -17,6 +17,7 @@ import pandas as pd
 
 from agent import config, credentials, datalake
 from kit.answer import fill
+from kit.sqllist import sql_list  # noqa: F401 - scripts import it from here
 
 
 def run_sql(sql: str, source: str | None = None) -> pd.DataFrame:
@@ -50,7 +51,7 @@ def answer(template: str, tables: dict | None = None) -> str:
 def load_table(folder: Path, name: str, **kwargs) -> pd.DataFrame:
     full = (folder / name).resolve()
     if folder.resolve() not in full.parents:
-        raise PermissionError(f"{name}: read input files by name, e.g. 'book_mapping.csv'.")
+        raise PermissionError(f"{name}: read input files by name, e.g. 'mapping.csv'.")
     suffix = full.suffix.lower()
     if suffix == ".csv":
         return pd.read_csv(full, **kwargs)

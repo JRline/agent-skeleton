@@ -27,6 +27,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import config
+from . import columns as _columns
+from .columns import FIXED, SCAN, Column
 
 ERRORS: list[str] = []                 # connectors that could not be loaded (shown in the UI, never fatal)
 OVERRIDES: dict[str, dict] = {}        # name -> settings set in code (tests: a mock server's port, a data copy)
@@ -56,6 +58,7 @@ def _required(spec: str) -> list[list[str]]:
     return [g for g in groups if g and g[0]]
 
 
+COLUMNS_SHOWN = 40           # a longer column list is printed by `kit start` as names only
 SHORT_BODY = 1_500           # characters: a file this small is printed whole by `kit start`
 
 
@@ -72,6 +75,15 @@ class Dataset:
     dictionary: str = ""               # a dataset to look dimension values up in (a small dimension view)
     date_column: str = ""              # the as-of date column
     dates: str = ""                    # a small view of the dates loaded: `<view> by <col>, <col>` (`kit profile`)
+    columns: dict[str, Column] = field(default_factory=dict)    # the list at the end of the file ({}: it has none)
+
+    def column(self, name: str) -> Column | None:
+        """A column of the list, by name in any case; None when the file has no list or does not name it."""
+        return next((c for c in self.columns.values() if c.name.lower() == name.lower()), None)
+
+    def day(self, text: str):
+        """A date of this dataset's date column, in the form its list names (ISO when it names none)."""
+        return _columns.day(text, self.column(self.date_column))
 
     def hierarchy(self, column: str) -> list[str]:
         """The hierarchy a dimension column belongs to, from its top down to the column ([] if not a dimension)."""
@@ -81,15 +93,19 @@ class Dataset:
         return []
 
     def short(self, about: str = "", sql: str = "") -> str:
-        """What every query on this dataset needs: the rules that keep a number right (grain, filters, measures). The other
-        sections are named, for `kit describe`. A short file, or one with other headings, comes whole."""
+        """What every query on this dataset needs: the rules that keep a number right (grain, filters, measures) and its
+        columns. The other sections are named, for `kit describe`. A short file, or one with other headings, comes whole."""
         parts = re.split(r"(?m)^(?=### )", self.body.strip())
         keep = [p for p in parts if re.match(r"### .*(grain|filter|measure)", p.split("\n")[0], re.I)]
-        rest = [p.split("\n")[0].lstrip("# ").strip() for p in parts if p not in keep and p.strip()]
+        listed = [p for p in parts if self.columns and re.match(r"### *columns\b", p, re.I)]
+        rest = [p.split("\n")[0].lstrip("# ").strip() for p in parts if p not in keep + listed and p.strip()]
         if not keep or not rest or len(self.body) < SHORT_BODY:
             return self.doc(about, sql)
         more = f"More, only if you need it (`kit.py describe {self.name}`): {'; '.join(rest)}."
-        return replace(self, body="".join(keep).strip()).doc("", sql) + "\n" + more
+        cols = ["### Columns", *(c.line() for c in self.columns.values())] if len(self.columns) <= COLUMNS_SHOWN else [
+            f"Columns ({len(self.columns)}): " + ", ".join(self.columns)]
+        body = "\n".join(["".join(keep).strip(), *(cols if listed else [])])
+        return replace(self, body=body).doc("", sql) + "\n" + more
 
     def doc(self, about: str = "", sql: str = "") -> str:
         """The dataset's whole documentation, as the agent reads it (`sql`: the source's dialect, agent/dialects.py)."""
@@ -165,19 +181,23 @@ def _load(folder: Path) -> Connector:
     for path in sorted((folder / "datasets").glob("*.md")):
         if path.name.startswith("_"):
             continue
-        dmeta, body = parse_front_matter(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        dmeta, body = parse_front_matter(text)
+        listed, wrong = _columns.read(body, text[: len(text) - len(body)].count("\n") + 1)
         ds = Dataset(name=dmeta.get("name") or path.stem, connector=name, description=dmeta.get("description", ""),
                      partition_column=dmeta.get("partition_column", ""),
                      required=_required(dmeta.get("required_filters", "")),
                      defaults=dmeta.get("default_filters", "").rstrip("."), body=body,
                      dimensions=_dimensions(dmeta.get("dimensions", "")), dictionary=dmeta.get("dictionary", ""),
-                     date_column=dmeta.get("date_column", ""), dates=dmeta.get("dates", ""))
+                     date_column=dmeta.get("date_column", ""), dates=dmeta.get("dates", ""), columns=listed)
+        for problem in wrong + _columns.cross_check(listed, ds):       # the rest of the file still counts
+            ERRORS.append(f"dataset {ds.name} ({path.name}), Columns: {problem}.")
         conn.datasets[ds.name] = ds
     return conn
 
 
 def _dimensions(text: str) -> list[list[str]]:
-    """`division > business_line > product; region_area > location`: hierarchies, top level first."""
+    """`level_1 > level_2 > leaf; other_top > other_leaf`: hierarchies, top level first."""
     return [[c.strip(" `") for c in h.split(">") if c.strip(" `")] for h in text.split(";") if h.strip()]
 
 

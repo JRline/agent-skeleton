@@ -6,10 +6,10 @@ from __future__ import annotations
 from pathlib import Path
 
 SAMPLE_INPUTS = {
-    "sample_capital.csv": ("entity,period,cet1_capital,rwa\n"
-                           "DemoBank,2026Q1,12100,96500\n"
-                           "DemoBank,2026Q2,12400,98000\n"
-                           "DemoBank,2026Q3,12850,101500\n"),
+    "sample_table.csv": ("store,period,sales,costs\n"
+                         "Demo Store,2026Q1,12100,9650\n"
+                         "Demo Store,2026Q2,12400,9800\n"
+                         "Demo Store,2026Q3,12850,10150\n"),
 }
 
 

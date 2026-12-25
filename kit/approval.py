@@ -36,7 +36,8 @@ _THEN_COMPARED = re.compile(r"\s*(?:=|<|>|!=|(?:NOT\s+)?(?:IN|BETWEEN)\b|IS\b)",
 CLOSES = {"'": "'", '"': '"', "`": "`", "[": "]"}
 
 HOW = ('write the SQL directly in the call, run_sql("""SELECT ...""") or run_sql(f"""... {value} ..."""), with each '
-       "{value} standing for a number, a date or a name, never for a column, a condition or other SQL")
+       "{value} standing for a number, a date or a name, or {sql_list(values)} for a list of them, never for a column, a "
+       "condition or other SQL")
 
 
 # ---------------------------------------------------------------- what a plan allows

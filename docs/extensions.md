@@ -60,14 +60,16 @@ ABOUT = """Notes every dataset of this connector shares (calendar, units, how da
 - Optional `sample.py` with `write()` builds synthetic data for local runs (`scripts/setup_local.py` calls it), and
   optional `inputs()` returns sample input files that go with it (e.g. a mapping table); data folders are git-ignored.
 - Sample connectors, datasets and their data are extensions only: the core (`agent/`, `kit/`, `scripts/`) never
-  names one; it finds them through `agent.connectors` (`tests/test_extension_boundary.py` checks this).
+  names one; it finds them through `agent.connectors` (`tests/test_extension_boundary.py` checks this). Nor does it name a sample's columns, values or subject, not in an example or a
+  word list either: what counts as a name comes from the dataset files.
 
 ## Datasets (`extensions/connectors/<connector>/datasets/<name>.md`)
 One file per table or view; **only described datasets can be queried** (the files are the allowlist). Dataset
 names are unique across the enabled connectors, so a query's datasets say which connector runs it; one `run_sql`
 reads one connector (combine connectors in a pandas cell). The format is in `docs/dataset_entry.md`: front matter
 `name`, `description` (one line), `partition_column`, `required_filters`, `default_filters`, then the sections (grain
-and keys, filters needed for correct numbers, time, hierarchies, measures). `kit describe <dataset>` shows the agent
+and keys, filters needed for correct numbers, time, hierarchies, measures) and last the column list, which marks each column
+`Fixed` (its values are listed) or `Scan` (they are read from the data, within the required filters). `kit describe <dataset>` shows the agent
 the whole file, and `kit run` refuses a query that misses a required filter.
 
 ## Skill contract (`extensions/skills/<name>.md`, no code)

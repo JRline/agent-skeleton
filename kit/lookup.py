@@ -1,8 +1,8 @@
 """`kit lookup`: the values a dimension really has in the data, to settle a name before the script is written.
 
-`kit find` reads the documentation; real dimensions (products, books, desks) are rarely documented in full. An
+`kit find` reads the documentation; the real names are rarely documented in full. An
 analyst would open the data dictionary; the agent runs this. It is one small query the kit writes itself (never
-the agent), sent after the analyst's yes like any other: the distinct values of the column's hierarchy path (`division > business_line > product`), with the
+the agent), sent after the analyst's yes like any other: the distinct values of the column's hierarchy path (`<top level> > <level> > <column>`), with the
 dataset's default filters, from the dataset or from the dimension view its documentation names (`dictionary:`).
 Names only, never amounts. The values are kept for a day (`.kit/lookups/`), so asking about another word in the
 same column reads nothing more. Matching the analyst's words happens here in Python (exact, initials, shared word,
@@ -16,8 +16,9 @@ import time
 from pathlib import Path
 
 from agent import connectors, datalake
+from agent.connectors import FIXED, SCAN, Column
 
-from . import filters, gate, names, private_folder
+from . import filters, gate, names, private_folder, scan
 
 FRESH_S = 24 * 3600
 SHOWN = 20
@@ -48,6 +49,8 @@ def values(dataset: str, column: str, state: Path, refresh: bool = False,
            where: list[str] | None = None) -> tuple[list[list[str]], list[str], dict]:
     """The distinct hierarchy paths for a column (from the cache when fresh) and how they were read."""
     import pandas as pd
+    if (listed := _listed(dataset, column, state)) is not None:
+        return listed
     try:
         sql, levels, source = build(dataset, column, where)
     except filters.NeedsFilter as e:
@@ -75,16 +78,38 @@ def values(dataset: str, column: str, state: Path, refresh: bool = False,
     return rows, levels, meta
 
 
+def _listed(dataset: str, column: str, state: Path) -> tuple[list[list[str]], list[str], dict] | None:
+    """What the dataset's column list says about this column, before any query: a Fixed column's values, or the reason
+    there is nothing the kit can look up itself. None: the dictionary or the dimensions answer it, as for a file with no list."""
+    from . import profile
+    ds = connectors.datasets().get(dataset)
+    marked = ds.column(column) if ds else None
+    if marked is None and ds and ds.columns and not ds.hierarchy(column):
+        own = scan.how(ds, Column(filters.plain(column), kind=SCAN))
+        raise scan.Look(f"RECOMMENDATION: {column} is not in the column list of {dataset}. Use a listed column when one fits: "
+                        f"{', '.join(ds.columns)}. If none does, go on with {column}: {own}")
+    if marked is None or (ds.hierarchy(column) and profile.dictionary(state, dataset) is not None):
+        return None
+    if marked.kind == FIXED:
+        return [[v] for v in marked.values], [marked.name], {"sql": "(none: the data specification lists the values)",
+                                                             "source": f"the column list of {dataset}", "at": time.time()}
+    if marked.kind != SCAN:
+        raise ValueError(f"{marked.name} has neither Fixed nor Scan in the column list of {dataset}, so its values are not listed.")
+    if ds.hierarchy(column) and ds.dictionary:
+        return None
+    raise scan.Look(f"VALUES TO READ: {scan.how(ds, marked)}")
+
+
 def nodes(term: str, rows: list[list[str]], levels: list[str]) -> list[dict]:
     """Every node of the hierarchy, at any level of the path, whose name matches the word, best first, each with its
-    block: the rows (down to the looked-up column) under it. "FX" may be a business line whose block is its three
-    products; matching only the leaves ("FX Forwards", "FX Spot") would hide that the analyst named a whole block."""
+    block: the rows (down to the looked-up column) under it. A word may name a whole group; matching only the leaves would hide
+    that the analyst meant all of it."""
     hits = {}
     for i, level in enumerate(levels):
         for value in sorted({r[i] for r in rows}):
             how = names.match(term, names.Name(value, "", ""))
             if how is None and len(names.norm(term)) > 1 and names.norm(term) in names.norm(value):
-                how = "word"                                   # inside a longer name: "Forward" in "FX Forwards"
+                how = "word"                                   # inside a longer name
             if how:
                 block = [r for r in rows if r[i] == value]
                 hits[(i, value)] = {"how": how, "level": level, "depth": i, "value": value, "path": block[0][:i],
@@ -103,7 +128,7 @@ def _members(block: list[list[str]], n: int = 8) -> str:
 
 
 def _under(rows: list[list[str]], levels: list[str], under: tuple[str, str]) -> list[list[str]]:
-    """The block under a known node (`division`, `Global Markets`): its rows only. The node must exist exactly."""
+    """The block under a known node (its level, its name): its rows only. The node must exist exactly."""
     level, value = under
     if level not in levels:
         raise ValueError(f"{level} is not above this column; its path is {' > '.join(levels)}.")
@@ -142,7 +167,7 @@ def report(dataset: str, column: str, terms: list[str], state: Path, table, refr
         lines.append(f"\n### {term}: {found}")
         if log:                  # a word that is exactly a block's name means the whole block; the check's message says so
             selector = any(hits and hits[0]["level"] in g for g in connectors.datasets()[dataset].required)
-            block = found == "USE" and hits[0]["depth"] < len(levels) - 1 and not selector   # RWA: chosen, not narrowed
+            block = found == "USE" and hits[0]["depth"] < len(levels) - 1 and not selector   # chosen, not narrowed
             options = ([f"{hits[0]['level']} = {hits[0]['value']}, all {len(hits[0]['block'])} {levels[-1]} values"] if block else
                        [f"{h['level']} = {h['value']}" for h in hits])
             log(term, found, options, hits[0]["how"] if hits else "")

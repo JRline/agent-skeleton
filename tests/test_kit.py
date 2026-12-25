@@ -626,7 +626,7 @@ class Names(ScriptTestCase):
 
     def verdicts(self, *terms):
         from kit import names
-        return {r["term"]: (r["verdict"], [h["name"] for h in r["hits"]]) for r in names.find(list(terms),
+        return {r["term"]: (r["verdict"], [h["name"] for h in names.distinct(r["hits"])]) for r in names.find(list(terms),
                                                                                              api.runs_dir().parent)}
 
     def test_documented_names_are_used_and_blurry_ones_asked(self):
@@ -1048,13 +1048,13 @@ class Look(ScriptTestCase):
         self.assertIn("| Financing | usage_limits.business_line |", said)
         self.assertIn("Nothing is close to zorbex", said)
         self.assertIn("- usage_limits.division (4): Corporate & Investment Banking; Global Markets", said)
-        self.assertIn('kit.py check "SELECT', said)
+        self.assertIn('kit.py query "SELECT', said)
 
     def test_names_an_approved_query_brought_back_are_known(self):
         from kit import settle
         self.assertNotIn("Term Loans X", str(query.saved_names(api.state_dir())))
         api.propose(BOOKS)
-        self.assertIn(("usage_limits", "product"), [(d, c) for d, c, _ in query.saved_names(api.state_dir())])
+        self.assertIn(("usage_limits", "product"), [(d, c) for d, c, *_ in query.saved_names(api.state_dir())])
         (api.state_dir() / "profiles" / "usage_limits__dictionary.csv").unlink()
         known = settle.known_values(api.state_dir(), None)
         self.assertIn("FX Forwards", known[("usage_limits", "product")])

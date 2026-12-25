@@ -1,8 +1,8 @@
 """analysis_standalone.py: a copy of an analysis that runs on its own, for anyone, without the kit or the agent.
 
 `kit run` writes it beside the script after each run that answers. Its analysis cells are the checked script's,
-unchanged; only the Setup cell differs: instead of `from kit.script import ...` it defines run_sql, read_input and
-answer itself, with Python's standard library and pandas (pyodbc for an ODBC source). It holds each source's
+unchanged; only the Setup cell differs: instead of `from kit.script import ...` it defines run_sql, sql_list,
+read_input and answer itself, with Python's standard library and pandas (pyodbc for an ODBC source). It holds each source's
 connection string without any sign-in; the user ID is asked with input() and the password with getpass, held in
 memory for that run only.
 
@@ -12,6 +12,7 @@ trip, so dates, numbers and empty values have the same types as in the run the a
 from __future__ import annotations
 
 import ast
+import inspect
 import re
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ from pathlib import Path
 from agent import connectors
 from agent.connectors import odbc
 
-from . import runner
+from . import runner, sqllist
 
 FILE = "analysis_standalone.py"
 KINDS = ("odbc", "sqlite")          # what the copy can connect to by itself; mock and custom kinds need the kit
@@ -106,7 +107,7 @@ def read_input(name, **kwargs):
 
 
 def _field(field):
-    """The value a field names; a column or row label comes before a pandas method of the same name (product)."""
+    """The value a field names; a column or row label comes before a pandas method of the same name."""
     first, rest = string._string.formatter_field_name_split(field)
     value = globals()[first]
     for is_attribute, key in rest:
@@ -162,6 +163,7 @@ def build(text: str, title: str, request: str, script: str, run: int) -> str:
     if cannot:
         doc.append(f"Cannot connect on its own to: {', '.join(cannot)} (they need the kit).")
     setup = SETUP.format(sources=_literal(sources), datasets=_literal(datasets))
+    setup = setup.replace("def _connect(", inspect.getsource(sqllist.sql_list) + "\n\ndef _connect(", 1)
     head = '"""' + "\n".join(doc).replace('"""', "'''") + '\n"""\n'
     return head + setup + "\n\n" + body.rstrip() + "\n"
 

@@ -191,12 +191,16 @@ you never type it.
   `CHECK WAITS`), it lists the same queries in its window, and it sends only those.
 - A yes covers only the queries in that message, once, within 30 minutes. A re-run, an edit or a restarted broker needs
   a new check and a new yes. After five wrong codes the broker drops everything that waits.
-- In a script's query with `{values}`, only the values may differ, and each must be a number, a date or a name. `check`
+- In a script's query with `{values}`, only the values may differ, and each must be a number, a date, a name or a list of them. `check`
   refuses SQL it cannot read in advance (`run_sql(sql)` with a variable): the agent writes it in the call.
-- **Not sure of a name?** Say so ("something like the hedge fund book"). The agent searches the saved data dictionaries,
+- **Not sure of a name?** Say so ("something like ..."). The agent searches the saved data dictionaries,
   and can write a small query to look in the source itself, also in columns the data specification leaves out. It shows
   you that query like any other, points out amounts and long date ranges, brings back at most 5,000 rows, and you choose
   the name. The filters the data specification requires hold here too: when one has no value, it asks you.
+- A list of values goes in one query (`IN (...)`). The check refuses a script that would send a query once per value.
+- A column marked `Fixed` in the data specification accepts only the values listed there. A `Scan` column's values are read by a query
+  you approve, within the required filters (docs/dataset_entry.md, "The column list"). A column that is not in the list still works: the message
+  you approve points it out and names the closest listed one.
 - A query has no time limit except your driver's own.
 - A source without a login needs no broker; the kit's own file holds the approval.
 

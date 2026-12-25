@@ -24,10 +24,11 @@ print what you need next.
 - `YES NEEDED`: the kit first reads which names and dates exist. Rule 3.
 - `→ ? ASK`, `→ ? NOT FOUND`, or a date that is missing or vague ("lately", "last quarter"): ask about all of them in **one**
   message, with numbered choices from the output. "Latest" is settled: the last date printed for the usual version.
+- `WORDS THE KIT DOES NOT KNOW`: a name among them is open too. Ask.
 - Nothing open: ask nothing and go to step 2 in the same turn.
-- A vague name with no good candidate ("hedge fund book"): look before you ask. `python kit.py find "<word>" "<other word for it>"`
+- A vague name with no good candidate: look before you ask. `python kit.py find "<word>" "<other word for it>"`
   searches the saved data dictionaries. Still nothing: `python kit.py query "SELECT ..." --why "<reason>"`, a small query of
-  your own for names and `COUNT(*)`, with the required filters (LIKE is fine here). Offer at most five names and where each
+  your own for names and `COUNT(*)`, with the required filters (LIKE is fine here). For a column marked `Scan`, this is the way to its values. Offer at most five names and where each
   sits. Say that they were found in the source, not in the specification. Never say that you cannot look.
 
 **2. Query.** One query answers most questions, also a change between two dates (one column per date). Its table is the whole
@@ -36,8 +37,9 @@ answer, so select only what was asked, at the level asked, largest first. Write 
 - Add `--name "<their word> = <data name>"` for each name the analyst settled.
 - Use the source's own SQL dialect, every required filter, exact names (never LIKE), dates as literals and a GROUP BY.
 - `CHECK FAILED` is yours to fix: correct everything it lists and run it again. `CHECK WAITS`: send the sign-in steps it prints.
+- A list of values goes in one query, `<column> IN (...)`: never one query per value.
 - `NEEDS A FILTER`: use the value the analyst agreed, or ask. Never invent a condition to pass.
-- A question in two parts ("which line rose most, and which products drove it"), several sources, or an input file: `python kit.py new "<short title>"` prints
+- A question in two parts (which group changed most, then what is behind it), several sources, or an input file: `python kit.py new "<short title>"` prints
   a script and its rules. Fill it in one edit, then `python kit.py query <script>`. Do not use it for one query.
 
 **3. Answer.** After the yes, `python kit.py run --plan <code>` sends the queries. It is the only command that does.
